@@ -1,10 +1,10 @@
-"""Corrige o "agora" da Open-Meteo cruzando outros modelos, METAR de aeroportos e o radar.
+"""Corrige o "agora" da Open-Meteo cruzando outros modelos, METAR, estações do INMET e o radar.
 
 O `current` da Open-Meteo vem de um modelo numérico em grade: pode errar a temperatura
 em vários graus e dizer que chove quando não chove. Aqui o valor é refinado por consenso:
 
-- temperatura: mediana de 4 modelos (ou o METAR, se houver aeroporto perto);
-- chuva: só vale se pelo menos 3 de 4 modelos concordarem, ou se o radar confirmar;
+- temperatura: mediana de 4 modelos (ou a medição mais próxima: METAR ou estação do INMET);
+- chuva: só vale com pelo menos 3 votos (modelos e estação), ou se o radar confirmar;
 - céu: nebulosidade mediana decide entre limpo, parcial e nublado.
 
 As funções de decisão são puras (testáveis sem rede); a rede fica em `refinar`.
@@ -23,6 +23,8 @@ METAR_URL = "https://aviationweather.gov/api/data/metar"
 LIMIAR_CHUVA_MM = 0.3  # abaixo disso é só 'traço' do modelo, ninguém sente como chuva
 RAIO_METAR_KM = 80
 RAIO_METAR_DECISIVO_KM = 40
+RAIO_ESTACAO_KM = 50
+DESVIO_MAX_ESTACAO = 10  # °C; o INMET publica o dado bruto, sem validar o sensor
 CODIGOS_CHUVA = {51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99}
 _COBERTURA = {"CLR": 0, "SKC": 0, "FEW": 15, "SCT": 40, "BKN": 75, "OVC": 100}
 _RE_CHUVA = re.compile(r"^[+-]?(TS|SH|FZ)?(RA|DZ)|^[+-]?TS")  # VC* (vizinhança) não casa
@@ -92,21 +94,34 @@ def escolher_metar(metars, lat, lon, agora=None):
     }
 
 
-def consenso(atual, modelos, metar=None, radar=None):
+def situar_estacao(obs, lat, lon):
+    """Observação com a distância até a cidade em `km`, ou None se estiver fora do raio."""
+    if obs is None:
+        return None
+    km = distancia_km(lat, lon, obs["lat"], obs["lon"])
+    return {**obs, "km": km} if km <= RAIO_ESTACAO_KM else None
+
+
+def consenso(atual, modelos, metar=None, radar=None, estacao=None):
     """Devolve o 'agora' ajustado: temperatura, umidade, sensação, código e explicação.
 
     atual: bloco `current` da Open-Meteo; modelos: saída de `parse_modelos`;
-    metar: saída de `escolher_metar`; radar: True/False se houve eco no ponto, None se não sabe.
+    metar: saída de `escolher_metar`; radar: True/False se houve eco no ponto, None se não sabe;
+    estacao: saída de `situar_estacao`.
     """
     temps = [atual["temperature_2m"]] + [
         v["temperature_2m"] for v in modelos.values() if v["temperature_2m"] is not None
     ]
+    if estacao and abs(estacao["temp"] - statistics.median(temps)) > DESVIO_MAX_ESTACAO:
+        estacao = None
     umids = [atual["relative_humidity_2m"]] + [
         v["relative_humidity_2m"] for v in modelos.values() if v["relative_humidity_2m"] is not None
     ]
     nuvens = [atual.get("cloud_cover")] + [v["cloud_cover"] for v in modelos.values()]
     nuvens = [n for n in nuvens if n is not None]
     chuvas = [atual.get("precipitation")] + [v["precipitation"] for v in modelos.values()]
+    if estacao:  # acumulado da última hora: conta como um voto, não prova que chove agora
+        chuvas.append(estacao["chuva_mm"])
     votos = sum(1 for p in chuvas if p is not None and p >= LIMIAR_CHUVA_MM)
     tracos = sum(1 for p in chuvas if p is not None and p >= 0.1)
     total = sum(1 for p in chuvas if p is not None)
@@ -130,6 +145,12 @@ def consenso(atual, modelos, metar=None, radar=None):
             chovendo = True
         elif metar["km"] <= RAIO_METAR_DECISIVO_KM:
             chovendo = False
+    if estacao:
+        if metar is None or estacao["km"] < metar["km"]:
+            temp = estacao["temp"]
+            if estacao["umidade"] is not None:
+                umidade = estacao["umidade"]
+        fontes.append(f'INMET {estacao["nome"]} ({estacao["km"]:.0f} km)')
 
     codigo = atual["weather_code"]
     if chovendo and codigo not in CODIGOS_CHUVA:
@@ -192,15 +213,23 @@ def _tentar(fn, *args):
         return None
 
 
-def refinar(dados, lat, lon):
-    """Aplica o consenso em `dados["current"]` (guarda o original em `dados["current_modelo"]`)."""
-    from . import radar
+def refinar(dados, lat, lon, cidade=None):
+    """Aplica o consenso em `dados["current"]` (guarda o original em `dados["current_modelo"]`).
 
+    cidade: informe para usar também a estação do INMET (só municípios do Brasil).
+    """
+    from . import fontes, radar
+
+    pool = ThreadPoolExecutor(max_workers=1)  # em paralelo com as demais, para não somar espera
+    futuro = pool.submit(_tentar, fontes.estacao_inmet, cidade) if cidade else None
+    pool.shutdown(wait=False)
     modelos = _tentar(modelos_atuais, lat, lon) or {}
     metar = _tentar(metar_proximo, lat, lon)
     eco = _tentar(radar.eco_no_ponto, lat, lon)
     atual = dados["current"]
-    ajuste = consenso(atual, modelos, metar, eco)
+    obs = _tentar(futuro.result, 5) if futuro else None
+    estacao = _tentar(situar_estacao, obs, lat, lon)
+    ajuste = consenso(atual, modelos, metar, eco, estacao)
     dados["current_modelo"] = dict(atual)
     atual.update(
         {k: ajuste[k] for k in
@@ -210,5 +239,5 @@ def refinar(dados, lat, lon):
     return dados
 
 
-def previsao_refinada(lat, lon):
-    return refinar(api.previsao(lat, lon), lat, lon)
+def previsao_refinada(lat, lon, cidade=None):
+    return refinar(api.previsao(lat, lon), lat, lon, cidade)

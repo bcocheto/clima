@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 from clima import observacao as o
 
@@ -41,6 +42,58 @@ class TestConsenso(unittest.TestCase):
         self.assertEqual((r["temperature_2m"], r["relative_humidity_2m"]), (28, 55))
         self.assertFalse(r["chovendo"])
         self.assertEqual(r["weather_code"], 1)
+
+
+def est(**campos):
+    return {"nome": "Frederico Westphalen", "km": 25, "temp": 23.6, "umidade": 89.0,
+            "chuva_mm": 0.0, **campos}
+
+
+class TestEstacao(unittest.TestCase):
+    MODELOS = {"a": mod(22, 0.0, 90), "b": mod(22, 0.0, 90), "c": mod(22, 0.0, 90)}
+    METAR = {"estacao": "SBPA", "km": 30, "temp": 28, "umidade": 55, "chuva": False, "nuvens": 15}
+
+    def test_estacao_substitui_a_mediana_e_aparece_na_origem(self):
+        r = o.consenso(ATUAL, self.MODELOS, estacao=est())
+        self.assertEqual((r["temperature_2m"], r["relative_humidity_2m"]), (23.6, 89))
+        self.assertIn("INMET Frederico Westphalen (25 km)", r["fontes"])
+
+    def test_vence_a_medicao_mais_proxima(self):
+        perto = o.consenso(ATUAL, self.MODELOS, self.METAR, estacao=est(km=25))
+        longe = o.consenso(ATUAL, self.MODELOS, self.METAR, estacao=est(km=35))
+        self.assertEqual((perto["temperature_2m"], longe["temperature_2m"]), (23.6, 28))
+        self.assertEqual(perto["weather_code"], 1)  # o céu continua vindo do METAR
+
+    def test_sem_umidade_mantem_a_que_havia(self):
+        r = o.consenso(ATUAL, self.MODELOS, self.METAR, estacao=est(umidade=None))
+        self.assertEqual((r["temperature_2m"], r["relative_humidity_2m"]), (23.6, 55))
+
+    def test_chuva_da_hora_e_um_voto(self):
+        seca = o.consenso(ATUAL, self.MODELOS, radar=True, estacao=est())
+        self.assertTrue(seca["chovendo"])  # zero na última hora não desmente o radar
+        self.assertFalse(o.consenso(ATUAL, self.MODELOS, estacao=est(chuva_mm=8.0))["chovendo"])
+        dois = {**self.MODELOS, "a": mod(22, 1.0, 90)}
+        self.assertTrue(o.consenso(ATUAL, dois, estacao=est(chuva_mm=8.0))["chovendo"])
+
+    def test_descarta_sensor_absurdo(self):
+        r = o.consenso(ATUAL, self.MODELOS, estacao=est(temp=-5.0, chuva_mm=90.0))
+        self.assertEqual((r["temperature_2m"], r["votos_chuva"]), (22, "1/4"))
+        self.assertFalse(any("INMET" in f for f in r["fontes"]))
+
+    def test_raio(self):
+        obs = {"lat": -27.3956, "lon": -53.4294}
+        self.assertAlmostEqual(o.situar_estacao(obs, -27.36, -53.18)["km"], 25, delta=1)
+        self.assertIsNone(o.situar_estacao(obs, -28.36, -53.18))
+        self.assertIsNone(o.situar_estacao(None, -27.36, -53.18))
+
+    def test_refinar_sobrevive_a_queda_das_fontes(self):
+        for cidade in (None, {"nome": "X", "ibge": 1}):
+            with mock.patch("clima.api.obter_json", side_effect=OSError), \
+                    mock.patch("clima.fontes.estacao_inmet", side_effect=OSError) as inmet, \
+                    mock.patch("clima.radar.eco_no_ponto", side_effect=OSError):
+                d = o.refinar({"current": dict(ATUAL)}, -27.36, -53.18, cidade)
+            self.assertEqual(d["current"]["temperature_2m"], 24.2)
+            self.assertEqual(inmet.called, cidade is not None)  # desligada: nem consulta
 
 
 class TestMetar(unittest.TestCase):

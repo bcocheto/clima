@@ -364,7 +364,10 @@ class Janela(Adw.ApplicationWindow):
             if self.cidade is cidade and k in self.dados:
                 self._mostrar(cidade, self.dados[k])
 
-        em_thread(lambda: observacao.previsao_refinada(cidade["lat"], cidade["lon"]), ok, erro)
+        oficial = cidade if self._fontes_ativas(cidade) else None
+        em_thread(
+            lambda: observacao.previsao_refinada(cidade["lat"], cidade["lon"], oficial), ok, erro
+        )
 
     def _mostrar(self, cidade, d):
         atual = d["current"]
@@ -448,7 +451,7 @@ class Janela(Adw.ApplicationWindow):
             Gtk.License.CUSTOM,
             'Dados meteorológicos de <a href="https://open-meteo.com/">Open-Meteo.com</a> '
             '(licença <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).\n\n'
-            "Para cidades no Brasil: avisos e previsões do INMET, previsão do CPTEC/INPE "
+            "Para cidades no Brasil: avisos, previsões e estações do INMET, previsão do CPTEC/INPE "
             "(via BrasilAPI) e códigos de município do IBGE.",
         )
         d.present(self)
@@ -479,7 +482,8 @@ class Janela(Adw.ApplicationWindow):
         def trabalho():
             for c in cidades:
                 try:
-                    d = observacao.previsao_refinada(c["lat"], c["lon"])
+                    oficial = c if self._fontes_ativas(c) else None
+                    d = observacao.previsao_refinada(c["lat"], c["lon"], oficial)
                 except Exception:
                     continue
                 main_thread(self._ao_receber, c, d)
