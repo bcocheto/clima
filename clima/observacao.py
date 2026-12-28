@@ -24,6 +24,8 @@ LIMIAR_CHUVA_MM = 0.3  # abaixo disso é só 'traço' do modelo, ninguém sente 
 RAIO_METAR_KM = 80
 RAIO_METAR_DECISIVO_KM = 40
 RAIO_ESTACAO_KM = 50
+LIMIAR_CHUVA_ESTACAO_MM = 1.0  # a estação soma 1 h; o `current` dos modelos, só 15 min
+IDADE_MAX_CHUVA_ESTACAO_S = 75 * 60  # mais velha que isso não diz se chove agora
 DESVIO_MAX_ESTACAO = 10  # °C; o INMET publica o dado bruto, sem validar o sensor
 CODIGOS_CHUVA = {51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99}
 _COBERTURA = {"CLR": 0, "SKC": 0, "FEW": 15, "SCT": 40, "BKN": 75, "OVC": 100}
@@ -102,7 +104,7 @@ def situar_estacao(obs, lat, lon):
     return {**obs, "km": km} if km <= RAIO_ESTACAO_KM else None
 
 
-def consenso(atual, modelos, metar=None, radar=None, estacao=None):
+def consenso(atual, modelos, metar=None, radar=None, estacao=None, agora=None):
     """Devolve o 'agora' ajustado: temperatura, umidade, sensação, código e explicação.
 
     atual: bloco `current` da Open-Meteo; modelos: saída de `parse_modelos`;
@@ -120,11 +122,18 @@ def consenso(atual, modelos, metar=None, radar=None, estacao=None):
     nuvens = [atual.get("cloud_cover")] + [v["cloud_cover"] for v in modelos.values()]
     nuvens = [n for n in nuvens if n is not None]
     chuvas = [atual.get("precipitation")] + [v["precipitation"] for v in modelos.values()]
-    if estacao:  # acumulado da última hora: conta como um voto, não prova que chove agora
-        chuvas.append(estacao["chuva_mm"])
     votos = sum(1 for p in chuvas if p is not None and p >= LIMIAR_CHUVA_MM)
     tracos = sum(1 for p in chuvas if p is not None and p >= 0.1)
     total = sum(1 for p in chuvas if p is not None)
+    estacao_na_chuva = False
+    # acumulado da última hora: conta como um voto, não prova que chove agora
+    if estacao and estacao["chuva_mm"] is not None:
+        agora = agora or datetime.now(timezone.utc).timestamp()
+        if agora - estacao["instante"] <= IDADE_MAX_CHUVA_ESTACAO_S:
+            votou = estacao["chuva_mm"] >= LIMIAR_CHUVA_ESTACAO_MM
+            traco = estacao["chuva_mm"] >= 0.1
+            votos, tracos, total = votos + votou, tracos + traco, total + 1
+            estacao_na_chuva = votou or (bool(radar) and traco)
 
     fontes = [f"{len(temps)} modelos"] if len(temps) > 1 else []
     temp = statistics.median(temps)
@@ -146,11 +155,13 @@ def consenso(atual, modelos, metar=None, radar=None, estacao=None):
         elif metar["km"] <= RAIO_METAR_DECISIVO_KM:
             chovendo = False
     if estacao:
-        if metar is None or estacao["km"] < metar["km"]:
+        mais_proxima = metar is None or estacao["km"] < metar["km"]
+        if mais_proxima:
             temp = estacao["temp"]
             if estacao["umidade"] is not None:
                 umidade = estacao["umidade"]
-        fontes.append(f'INMET {estacao["nome"]} ({estacao["km"]:.0f} km)')
+        if mais_proxima or estacao_na_chuva:
+            fontes.append(f'INMET {estacao["nome"]} ({estacao["km"]:.0f} km)')
 
     codigo = atual["weather_code"]
     if chovendo and codigo not in CODIGOS_CHUVA:

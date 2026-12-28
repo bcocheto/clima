@@ -2,7 +2,7 @@ import unittest
 from datetime import date, datetime, timezone
 from unittest import mock
 
-from clima import fontes
+from clima import fontes, observacao
 
 AVISO = {
     "id_aviso": "1", "descricao": "Tempestade", "severidade": "Perigo Potencial",
@@ -45,6 +45,32 @@ class TestEstacao(unittest.TestCase):
         self.assertIsNone(com(HR_MEDICAO=None))
         self.assertIsNone(com(UMD_INS=None)["umidade"])
         self.assertIsNone(fontes.parse_estacao({"error": "Nenhuma estação próxima encontrada"}))
+
+    def test_descarta_valores_impossiveis(self):
+        def com(**campos):
+            return fontes.parse_estacao({"dados": {**ESTACAO_SP["dados"], **campos}})
+
+        for umidade in ("NaN", "inf", "-1", "101"):
+            self.assertIsNone(com(UMD_INS=umidade)["umidade"], umidade)
+        for umidade in ("0", "100"):
+            self.assertEqual(com(UMD_INS=umidade)["umidade"], float(umidade))
+        for chuva in ("NaN", "inf", "-0.2"):
+            self.assertIsNone(com(CHUVA=chuva)["chuva_mm"], chuva)
+        self.assertIsNone(com(TEM_INS="NaN"))
+        self.assertIsNone(com(VL_LATITUDE="NaN"))
+
+    def test_umidade_nan_nao_derruba_o_consenso(self):
+        obs = fontes.parse_estacao({"dados": {**ESTACAO_SP["dados"], "UMD_INS": "NaN"}})
+        atual = {"temperature_2m": 24.0, "apparent_temperature": 25.0,
+                 "relative_humidity_2m": 80, "weather_code": 3}
+        r = observacao.consenso(atual, {}, estacao={**obs, "km": 9})
+        self.assertEqual((r["temperature_2m"], r["relative_humidity_2m"]), (25.1, 80))
+
+    def test_idade_aceita(self):
+        obs = {"instante": INSTANTE}
+        for idade, vale in ((-601, False), (-600, True), (0, True), (7200, True), (7201, False)):
+            self.assertIs(fontes.estacao_recente(obs, INSTANTE + idade), vale, idade)
+        self.assertFalse(fontes.estacao_recente(None, INSTANTE))
 
     def test_cache_e_validade(self):
         with mock.patch.object(fontes, "obter_json", return_value=ESTACAO_SP) as rede, \

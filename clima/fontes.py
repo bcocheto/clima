@@ -4,6 +4,7 @@
 As funções `_parse_*`, `avisos_da_cidade` etc. são puras (testáveis sem rede).
 """
 import json
+import math
 import os
 import re
 import time
@@ -229,14 +230,16 @@ def previsao_inmet(ibge):
 # ---------- estação automática do INMET ----------
 ESTACAO_VALIDADE_S = 600  # o dado é horário; não vale consultar a cada atualização
 ESTACAO_IDADE_MAX_S = 2 * 3600
+ESTACAO_ADIANTO_MAX_S = 600  # tolerância para relógios fora de sincronia
 _estacoes = {}  # {ibge: (instante da consulta, observação ou None)}
 
 
 def _float(valor):
     try:
-        return float(valor)
+        numero = float(valor)
     except (TypeError, ValueError):
         return None
+    return numero if math.isfinite(numero) else None
 
 
 def parse_estacao(resposta):
@@ -252,6 +255,7 @@ def parse_estacao(resposta):
         return None
     if lat is None or lon is None or temp is None:
         return None
+    umidade, chuva = _float(dados.get("UMD_INS")), _float(dados.get("CHUVA"))
     return {
         "estacao": dados.get("CD_ESTACAO"),
         "nome": (dados.get("DC_NOME") or dados.get("CD_ESTACAO") or "").title(),
@@ -259,14 +263,16 @@ def parse_estacao(resposta):
         "lon": lon,
         "instante": hora.timestamp(),
         "temp": temp,
-        "umidade": _float(dados.get("UMD_INS")),
-        "chuva_mm": _float(dados.get("CHUVA")),  # acumulado da última hora
+        "umidade": umidade if umidade is not None and 0 <= umidade <= 100 else None,
+        "chuva_mm": chuva if chuva is not None and chuva >= 0 else None,  # acumulado da última hora
     }
 
 
 def estacao_recente(obs, agora=None):
     agora = time.time() if agora is None else agora
-    return obs is not None and agora - obs["instante"] <= ESTACAO_IDADE_MAX_S
+    return obs is not None and (
+        -ESTACAO_ADIANTO_MAX_S <= agora - obs["instante"] <= ESTACAO_IDADE_MAX_S
+    )
 
 
 def estacao_inmet(cidade):

@@ -1,3 +1,4 @@
+import time
 import unittest
 from unittest import mock
 
@@ -46,7 +47,7 @@ class TestConsenso(unittest.TestCase):
 
 def est(**campos):
     return {"nome": "Frederico Westphalen", "km": 25, "temp": 23.6, "umidade": 89.0,
-            "chuva_mm": 0.0, **campos}
+            "chuva_mm": 0.0, "instante": time.time(), **campos}
 
 
 class TestEstacao(unittest.TestCase):
@@ -75,6 +76,39 @@ class TestEstacao(unittest.TestCase):
         dois = {**self.MODELOS, "a": mod(22, 1.0, 90)}
         self.assertTrue(o.consenso(ATUAL, dois, estacao=est(chuva_mm=8.0))["chovendo"])
 
+    def test_limiar_de_chuva_da_estacao(self):
+        dois = {**self.MODELOS, "a": mod(22, 1.0, 90)}  # com o ATUAL, 2 votos de modelos
+        for mm, votos in ((0.9, "2/5"), (1.0, "3/5"), (None, "2/4")):
+            with self.subTest(mm=mm):
+                r = o.consenso(ATUAL, dois, estacao=est(chuva_mm=mm))
+                self.assertEqual((r["votos_chuva"], r["chovendo"]), (votos, votos == "3/5"))
+
+    def test_chuva_antiga_da_estacao_nao_conta(self):
+        dois = {**self.MODELOS, "a": mod(22, 1.0, 90)}
+        seco = {**ATUAL, "precipitation": 0.0}
+        for minutos, conta in ((75, True), (76, False)):
+            with self.subTest(minutos=minutos):
+                antiga = est(chuva_mm=8.0, instante=1_000_000)
+                agora = 1_000_000 + minutos * 60
+                r = o.consenso(ATUAL, dois, estacao=antiga, agora=agora)
+                self.assertEqual((r["votos_chuva"], r["chovendo"]), ("3/5" if conta else "2/4", conta))
+                self.assertEqual(r["temperature_2m"], 23.6)  # a temperatura continua valendo
+                r = o.consenso(seco, self.MODELOS, radar=True, estacao=antiga, agora=agora)
+                self.assertIs(r["chovendo"], conta)
+
+    def test_so_e_citada_quando_contribui(self):
+        def citada(metar=self.METAR, radar=None, **campos):
+            r = o.consenso(ATUAL, self.MODELOS, metar, radar, est(**campos))
+            return any("INMET" in f for f in r["fontes"])
+
+        self.assertFalse(citada(km=35))  # o METAR mais perto definiu tudo
+        self.assertFalse(citada(km=35, chuva_mm=0.5))
+        self.assertFalse(citada(km=35, chuva_mm=8.0, instante=time.time() - 80 * 60))
+        self.assertTrue(citada(km=35, chuva_mm=8.0))
+        self.assertTrue(citada(km=35, chuva_mm=0.5, radar=True))  # confirma o eco do radar
+        self.assertTrue(citada(km=25))
+        self.assertTrue(citada(metar=None))
+
     def test_descarta_sensor_absurdo(self):
         r = o.consenso(ATUAL, self.MODELOS, estacao=est(temp=-5.0, chuva_mm=90.0))
         self.assertEqual((r["temperature_2m"], r["votos_chuva"]), (22, "1/4"))
@@ -85,6 +119,19 @@ class TestEstacao(unittest.TestCase):
         self.assertAlmostEqual(o.situar_estacao(obs, -27.36, -53.18)["km"], 25, delta=1)
         self.assertIsNone(o.situar_estacao(obs, -28.36, -53.18))
         self.assertIsNone(o.situar_estacao(None, -27.36, -53.18))
+
+    def test_refinar_usa_a_estacao(self):
+        obs = est(lat=-27.3956, lon=-53.4294)
+        del obs["km"]
+        cidade = {"nome": "X", "ibge": 1}
+        with mock.patch("clima.api.obter_json", side_effect=OSError), \
+                mock.patch("clima.fontes.estacao_inmet", return_value=obs) as inmet, \
+                mock.patch("clima.radar.eco_no_ponto", return_value=None):
+            d = o.refinar({"current": dict(ATUAL)}, -27.36, -53.18, cidade)
+        inmet.assert_called_once_with(cidade)
+        self.assertEqual(d["current"]["temperature_2m"], 23.6)
+        self.assertEqual(d["current"]["relative_humidity_2m"], 89)
+        self.assertEqual(d["ajuste"]["fontes"], ["INMET Frederico Westphalen (25 km)"])
 
     def test_refinar_sobrevive_a_queda_das_fontes(self):
         for cidade in (None, {"nome": "X", "ibge": 1}):
