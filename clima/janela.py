@@ -50,6 +50,7 @@ class Janela(Adw.ApplicationWindow):
         self._avisos_cache = (0, [])
         self._avisos_vistos = {}  # chave -> ids de avisos já conhecidos
         self._lock = threading.Lock()
+        self._fontes_br = cfg.get("fontes_br")  # para notar quando a preferência muda
 
         acao = Gio.SimpleAction.new("preferencias", None)
         acao.connect("activate", lambda *_: Preferencias(self._ao_mudar_config).present(self))
@@ -467,6 +468,9 @@ class Janela(Adw.ApplicationWindow):
         self._armar_timer()
         if self.cidade is not None:
             self._buscar_oficiais(self.cidade)
+        if cfg.get("fontes_br") != self._fontes_br:  # a estação do INMET entra ou sai do "agora"
+            self._fontes_br = cfg.get("fontes_br")
+            self._buscar_todas()
 
     def _armar_timer(self):
         if self._timer:
