@@ -32,6 +32,7 @@ PAUSA_FINAL_MS = 1500  # respiro no quadro mais recente antes de recomeçar o lo
 ATUALIZAR_S = 600
 CACHE_MAX = 220  # texturas de 256x256 (~256 KB cada); cresce se as telas abertas pedirem mais
 FALHA_S = 60  # não repetir tile que falhou por um minuto
+MOVIMENTO_REDUZIDO = "gtk-interface-reduced-motion"  # GtkSettings, desde o GTK 4.22
 
 _CACHE = OrderedDict()  # url -> Gdk.Texture, compartilhado entre o mini-radar e o diálogo
 _FALHAS = {}  # url -> instante da falha
@@ -84,6 +85,15 @@ def espera_atualizar(carregado_em, agora):
     if carregado_em is None:
         return ATUALIZAR_S
     return max(0, min(ATUALIZAR_S, math.ceil(carregado_em + ATUALIZAR_S - agora)))
+
+
+def animacoes_ligadas(cfg):
+    """Opções do sistema: animações ligadas e sem pedido de movimento reduzido."""
+    if not cfg.get_property("gtk-enable-animations"):
+        return False
+    if cfg.find_property(MOVIMENTO_REDUZIDO) is None:  # GTK anterior ao 4.22
+        return True
+    return cfg.get_property(MOVIMENTO_REDUZIDO) != Gtk.ReducedMotion.REDUCE
 
 
 # ---------- matemática de tiles (pura) ----------
@@ -203,8 +213,11 @@ class RadarView(Gtk.Widget):
         def trabalho():
             try:
                 host, quadros = obter_quadros()
+                if not quadros:  # falha: mantém os quadros anteriores e tenta de novo
+                    raise ValueError("sem quadros")
             except Exception as e:
-                GLib.idle_add(lambda: (ao_erro(e), False)[1])
+                erro = e  # o Python apaga `e` ao sair do except, antes de a lambda rodar
+                GLib.idle_add(lambda: (ao_erro(erro), False)[1])
                 return
             GLib.idle_add(lambda: (self._receber(host, quadros, ao_pronto), False)[1])
 
@@ -226,7 +239,7 @@ class RadarView(Gtk.Widget):
     # --- ciclo de vida ---
     def _animar_permitido(self):
         cfg = Gtk.Settings.get_default()
-        return bool(cfg.get_property("gtk-enable-animations")) if cfg else True
+        return animacoes_ligadas(cfg) if cfg else True
 
     def _na_tela(self):
         # minimizar ou trocar de área de trabalho não dispara `unmap`: a janela fica "suspensa"
@@ -244,9 +257,11 @@ class RadarView(Gtk.Widget):
             self._parar_timer()
 
     def _ao_aparecer(self):
+        cfg = Gtk.Settings.get_default()
         for obj, sinal, fn in (
             (self.get_root(), "notify::suspended", self._ao_mudar_suspensao),
-            (Gtk.Settings.get_default(), "notify::gtk-enable-animations", self._ao_mudar_animacoes),
+            (cfg, "notify::gtk-enable-animations", self._ao_mudar_animacoes),
+            (cfg, f"notify::{MOVIMENTO_REDUZIDO}", self._ao_mudar_animacoes),
         ):
             if obj is not None:
                 self._sinais.append((obj, obj.connect(sinal, fn)))

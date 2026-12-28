@@ -1,6 +1,8 @@
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
-from clima import radar
+from clima import busca, radar
 
 
 class TestRadar(unittest.TestCase):
@@ -89,6 +91,75 @@ class TestAnimacao(unittest.TestCase):
         self.assertEqual(radar.espera_atualizar(1000, 1100), total - 100)
         self.assertEqual(radar.espera_atualizar(1000, 1000 + 5 * total), 0)  # voltou horas depois
         self.assertEqual(radar.espera_atualizar(5000, 1000), total)  # relógio atrasado
+
+    def test_movimento_reduzido(self):
+        reduzir = SimpleNamespace(REDUCE=1)
+
+        def ligadas(animacoes, reduzido=None):
+            valores = {"gtk-enable-animations": animacoes}
+            if reduzido is not None:
+                valores[radar.MOVIMENTO_REDUZIDO] = reduzido
+            cfg = SimpleNamespace(find_property=valores.get, get_property=valores.__getitem__)
+            # antes do GTK 4.22 não há nem a propriedade nem o enum
+            gtk = SimpleNamespace(**({} if reduzido is None else {"ReducedMotion": reduzir}))
+            with mock.patch.object(radar, "Gtk", gtk):
+                return radar.animacoes_ligadas(cfg)
+
+        self.assertTrue(ligadas(True, reduzido=0))
+        self.assertFalse(ligadas(True, reduzido=1))
+        self.assertFalse(ligadas(False, reduzido=0))
+        self.assertTrue(ligadas(True))
+        self.assertFalse(ligadas(False))
+
+
+def rodar_em_thread(modulo, funcao):
+    """Roda `funcao` com a thread síncrona e a fila do GLib só depois dela, como no app."""
+    fila = []
+
+    def thread(target, daemon):
+        return SimpleNamespace(start=target)
+
+    with mock.patch.object(modulo, "GLib", SimpleNamespace(idle_add=fila.append)), \
+            mock.patch("threading.Thread", thread):
+        funcao()
+    for fn in fila:
+        fn()
+
+
+class TestFalhas(unittest.TestCase):
+    """Os métodos rodam com um `self` falso: criar o widget exigiria display."""
+
+    def _carregar(self, **obter):
+        visao = mock.Mock(quadros=[(1, "/a", False)])
+        pronto, erro = mock.Mock(), mock.Mock()
+        with mock.patch.object(radar, "obter_quadros", **obter):
+            rodar_em_thread(radar, lambda: radar.RadarView.carregar(visao, pronto, erro))
+        return visao, pronto, erro
+
+    def test_falha_de_rede_chama_ao_erro(self):
+        falha = OSError("sem rede")
+        visao, _, erro = self._carregar(side_effect=falha)
+        erro.assert_called_once_with(falha)
+        visao._receber.assert_not_called()
+
+    def test_lista_vazia_e_falha(self):
+        visao, pronto, erro = self._carregar(return_value=("h", []))
+        erro.assert_called_once()
+        pronto.assert_not_called()
+        visao._receber.assert_not_called()  # os quadros anteriores ficam
+
+    def test_sucesso(self):
+        quadros = [(2, "/b", False)]
+        visao, pronto, erro = self._carregar(return_value=("h", quadros))
+        visao._receber.assert_called_once_with("h", quadros, pronto)
+        erro.assert_not_called()
+
+    def test_busca_por_nome_mostra_a_falha(self):
+        dialogo = mock.Mock()
+        dialogo.entrada.get_text.return_value = "Lisboa"
+        with mock.patch.object(busca.api, "buscar_cidades", side_effect=OSError("sem rede")):
+            rodar_em_thread(busca, lambda: busca.DialogoBusca._buscar(dialogo))
+        dialogo._mostrar.assert_called_once_with("Lisboa", [], "sem rede")
 
 
 if __name__ == "__main__":

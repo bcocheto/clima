@@ -66,7 +66,8 @@ class DialogoBusca(Adw.Dialog):
             try:
                 res = api.buscar_cidades(texto)
             except Exception as e:
-                GLib.idle_add(lambda: (self._mostrar(texto, [], str(e)), False)[1])
+                erro = str(e)  # o Python apaga `e` ao sair do except, antes de a lambda rodar
+                GLib.idle_add(lambda: (self._mostrar(texto, [], erro), False)[1])
                 return
             GLib.idle_add(lambda: (self._mostrar(texto, res, None), False)[1])
 
