@@ -452,7 +452,9 @@ class Janela(Adw.ApplicationWindow):
             'Dados meteorológicos de <a href="https://open-meteo.com/">Open-Meteo.com</a> '
             '(licença <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).\n\n'
             "Para cidades no Brasil: avisos, previsões e estações do INMET, previsão do CPTEC/INPE "
-            "(via BrasilAPI) e códigos de município do IBGE.",
+            "(via BrasilAPI) e códigos de município do IBGE.\n\n"
+            'Nome da cidade em "Usar minha localização": Nominatim, dados © colaboradores do '
+            '<a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> (licença ODbL).',
         )
         d.present(self)
 
