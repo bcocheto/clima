@@ -13,10 +13,12 @@ command: clima
 
 finish-args:
   - --share=ipc
-  - --share=network        # Open-Meteo, INMET, CPTEC/INPE (BrasilAPI) e IBGE
+  - --share=network        # Open-Meteo, INMET, CPTEC/INPE (BrasilAPI), IBGE e Nominatim
   - --socket=wayland
   - --socket=fallback-x11
   - --device=dri
+  # Localização: não precisa de permissão aqui. A libgeoclue usa o portal
+  # org.freedesktop.portal.Location no sandbox, e os portais são liberados por padrão.
 
 modules:
   - name: clima

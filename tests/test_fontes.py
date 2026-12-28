@@ -1,7 +1,8 @@
 import unittest
-from datetime import date
+from datetime import date, datetime, timezone
+from unittest import mock
 
-from clima import fontes
+from clima import fontes, observacao
 
 AVISO = {
     "id_aviso": "1", "descricao": "Tempestade", "severidade": "Perigo Potencial",
@@ -13,6 +14,84 @@ AVISO = {
 }
 CIDADE = {"nome": "Ametista do Sul", "regiao": "Rio Grande do Sul, Brasil",
           "lat": -27.36, "lon": -53.03}
+
+
+# respostas reais de /estacao/proxima/{ibge} em 28/12/2026, sem os campos que o app não lê
+ESTACAO_SP = {
+    "estacao": {"CODIGO": "A771", "DISTANCIA_EM_KM": "9", "GEOCODE": "3550308"},
+    "dados": {"DC_NOME": "SÃO PAULO - INTERLAGOS", "CD_ESTACAO": "A771",
+              "VL_LATITUDE": "-23.72444443", "VL_LONGITUDE": "-46.67749999",
+              "DT_MEDICAO": "2026-12-28", "HR_MEDICAO": "1200",
+              "TEM_INS": "25.1", "UMD_INS": "82", "CHUVA": "0"},
+}
+INSTANTE = datetime(2026, 12, 28, 12, tzinfo=timezone.utc).timestamp()
+
+
+class TestEstacao(unittest.TestCase):
+    def setUp(self):
+        fontes._estacoes.clear()
+
+    def test_parse(self):
+        e = fontes.parse_estacao(ESTACAO_SP)
+        self.assertEqual((e["estacao"], e["temp"], e["umidade"], e["chuva_mm"]),
+                         ("A771", 25.1, 82.0, 0.0))
+        self.assertEqual(e["instante"], INSTANTE)  # a hora da medição é UTC
+
+    def test_sensor_sem_dado(self):
+        def com(**campos):
+            return fontes.parse_estacao({"dados": {**ESTACAO_SP["dados"], **campos}})
+
+        self.assertIsNone(com(TEM_INS=None))  # caso real: a B860 só mede chuva
+        self.assertIsNone(com(HR_MEDICAO=None))
+        self.assertIsNone(com(UMD_INS=None)["umidade"])
+        self.assertIsNone(fontes.parse_estacao({"error": "Nenhuma estação próxima encontrada"}))
+
+    def test_descarta_valores_impossiveis(self):
+        def com(**campos):
+            return fontes.parse_estacao({"dados": {**ESTACAO_SP["dados"], **campos}})
+
+        for umidade in ("NaN", "inf", "-1", "101"):
+            self.assertIsNone(com(UMD_INS=umidade)["umidade"], umidade)
+        for umidade in ("0", "100"):
+            self.assertEqual(com(UMD_INS=umidade)["umidade"], float(umidade))
+        for chuva in ("NaN", "inf", "-0.2"):
+            self.assertIsNone(com(CHUVA=chuva)["chuva_mm"], chuva)
+        self.assertIsNone(com(TEM_INS="NaN"))
+        self.assertIsNone(com(VL_LATITUDE="NaN"))
+
+    def test_umidade_nan_nao_derruba_o_consenso(self):
+        obs = fontes.parse_estacao({"dados": {**ESTACAO_SP["dados"], "UMD_INS": "NaN"}})
+        atual = {"temperature_2m": 24.0, "apparent_temperature": 25.0,
+                 "relative_humidity_2m": 80, "weather_code": 3}
+        r = observacao.consenso(atual, {}, estacao={**obs, "km": 9})
+        self.assertEqual((r["temperature_2m"], r["relative_humidity_2m"]), (25.1, 80))
+
+    def test_idade_aceita(self):
+        obs = {"instante": INSTANTE}
+        for idade, vale in ((-601, False), (-600, True), (0, True), (7200, True), (7201, False)):
+            self.assertIs(fontes.estacao_recente(obs, INSTANTE + idade), vale, idade)
+        self.assertFalse(fontes.estacao_recente(None, INSTANTE))
+
+    def test_cache_e_validade(self):
+        with mock.patch.object(fontes, "obter_json", return_value=ESTACAO_SP) as rede, \
+                mock.patch.object(fontes.time, "time", return_value=INSTANTE + 3600) as relogio:
+            self.assertEqual(fontes.estacao_inmet({"ibge": 3550308})["temp"], 25.1)
+            fontes.estacao_inmet({"ibge": 3550308})
+            self.assertEqual(rede.call_count, 1)
+            relogio.return_value = INSTANTE + 2 * 3600 + 1  # mesma medição, agora velha
+            self.assertIsNone(fontes.estacao_inmet({"ibge": 3550308}))
+
+    def test_falha_de_rede_e_silenciosa_e_fica_em_cache(self):
+        with mock.patch.object(fontes, "obter_json", side_effect=OSError) as rede:
+            self.assertIsNone(fontes.estacao_inmet({"ibge": 1}))
+            self.assertIsNone(fontes.estacao_inmet({"ibge": 1}))
+            self.assertEqual(rede.call_count, 1)
+
+    def test_sem_codigo_ibge_nao_vai_a_rede(self):
+        with mock.patch.object(fontes, "municipios_em_cache", return_value=None), \
+                mock.patch.object(fontes, "obter_json") as rede:
+            self.assertIsNone(fontes.estacao_inmet(CIDADE))
+            rede.assert_not_called()
 
 
 class TestFontes(unittest.TestCase):

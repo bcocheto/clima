@@ -25,11 +25,12 @@ Clima agora, próximas 24 horas, 7 dias, várias cidades — e, no Brasil, aviso
 | | Recurso | Detalhe |
 |---|---|---|
 | 🌤️ | **Clima agora** | Temperatura grande, sensação térmica, umidade, vento e chance de chuva, com o fundo mudando conforme o tempo (céu limpo, noite, nublado, chuva, tempestade, neve, neblina) |
-| 🎯 | **Agora mais preciso** | A temperatura e a chuva de agora são corrigidas por consenso de 4 modelos, METAR de aeroportos próximos e radar, em vez de confiar num modelo só |
+| 🎯 | **Agora mais preciso** | A temperatura e a chuva de agora são corrigidas por consenso de 4 modelos, METAR de aeroportos próximos, estações do INMET e radar, em vez de confiar num modelo só |
 | 🛰️ | **Radar de chuva** | Mini-radar sempre animado entre o gráfico de 24 h e os 7 dias (pausa quando a janela some); clique, ou o botão do topo, abre o radar completo com zoom e arrasto |
 | 📈 | **Próximas 24 horas** | Gráfico de temperatura com a chance de chuva em barras; passe o mouse numa hora para ver os detalhes |
 | 🗓️ | **7 dias** | Máxima, mínima e chance de chuva de cada dia, com dica ao passar o mouse |
 | 🏙️ | **Várias cidades** | Busca por nome; a barra lateral mostra o ícone e a temperatura atual de cada uma |
+| 📍 | **Usar minha localização** | Adiciona a cidade onde você está sem digitar nada, pelo serviço de localização do sistema (GeoClue), com a sua permissão |
 | 🇧🇷 | **Avisos do INMET** | Alertas oficiais que cobrem a cidade, com severidade, riscos e o que fazer |
 | ⚖️ | **Comparar fontes** | Máxima e mínima lado a lado: Open-Meteo, INMET e CPTEC/INPE |
 | 🔔 | **Notificações** | Aviso de chuva nas próximas horas e de aviso novo do INMET |
@@ -63,6 +64,8 @@ make install            # opcional: atalho no menu, ícone e notificações
 
 `make uninstall` remove o atalho e os ícones. As cidades e as preferências ficam em `~/.config/clima/`.
 
+"Usar minha localização" precisa do GeoClue com introspecção (`gir1.2-geoclue-2.0` no Debian/Ubuntu); sem ele, o botão não aparece. O GNOME pode exigir o atalho do `make install` para liberar a localização.
+
 ### Flatpak
 
 O manifesto está em [`packaging/flatpak`](packaging/flatpak/io.github.bcocheto.Clima.yaml). Para compilar e instalar localmente (precisa do `flatpak-builder` e do runtime `org.gnome.Sdk//50`):
@@ -80,11 +83,12 @@ flatpak run io.github.bcocheto.Clima
 | Open-Meteo (ICON, GFS, ECMWF) | Comparação entre modelos para corrigir o "agora" |
 | [Aviation Weather](https://aviationweather.gov) | METAR de aeroportos até 80 km (temperatura, umidade, chuva) |
 | [RainViewer](https://www.rainviewer.com) + [OpenStreetMap](https://www.openstreetmap.org/copyright) | Quadros do radar e mapa de fundo |
-| [INMET](https://apiprevmet3.inmet.gov.br) | Avisos ativos e previsão por município — só cidades no Brasil |
+| [Nominatim](https://nominatim.org) / [OpenStreetMap](https://www.openstreetmap.org/copyright) | Nome da cidade em "Usar minha localização" (dados © colaboradores do OpenStreetMap, ODbL) |
+| [INMET](https://apiprevmet3.inmet.gov.br) | Avisos ativos, previsão por município e observação da estação automática mais próxima, até 50 km — só cidades no Brasil |
 | [CPTEC/INPE](https://brasilapi.com.br) via BrasilAPI | Previsão de 4 dias com índice UV — só cidades no Brasil |
 | [IBGE](https://servicodados.ibge.gov.br) | Código do município (usado pelo INMET), guardado em `~/.cache/clima/` |
 
-As fontes oficiais valem para cidades no Brasil e podem ser desligadas nas Preferências. O app só consulta essas APIs; nada é enviado além do nome ou das coordenadas da cidade.
+As fontes oficiais valem para cidades no Brasil e podem ser desligadas nas Preferências. O app só consulta essas APIs; nada é enviado além do nome ou das coordenadas da cidade. Em "Usar minha localização", a sua posição vai ao Nominatim uma vez por clique, arredondada a 2 casas decimais (cerca de 1 km).
 
 ## 🧩 Como funciona
 
@@ -96,8 +100,9 @@ config + store ──► preferências e cidades salvas
 
 - `api.py`: Open-Meteo (previsão e busca de cidades).
 - `fontes.py`: INMET, CPTEC/INPE e IBGE (funções puras testáveis, sem rede nos testes).
-- `observacao.py`: consenso entre modelos, METAR e radar para o "agora".
+- `observacao.py`: consenso entre modelos, METAR, estações do INMET e radar para o "agora".
 - `radar.py`: radar do RainViewer sobre mapa OSM, desenhado com GtkSnapshot.
+- `localizacao.py`: cidade onde você está (GeoClue e Nominatim).
 - `modelo.py`: horas, dias e chuva próxima a partir da resposta da API.
 - `janela.py` e `busca.py`: a interface; `grafico.py` desenha o gráfico com GtkSnapshot.
 - `estilo.css`: o visual, com as cores do tema do sistema.
@@ -118,8 +123,8 @@ config + store ──► preferências e cidades salvas
 - [x] Clima atual, 24 horas e 7 dias
 - [x] Várias cidades, preferências e alerta de chuva
 - [x] Avisos e previsões oficiais do Brasil (INMET, CPTEC/INPE)
-- [ ] Dados observados das estações do INMET (a API pública está sem resposta)
-- [ ] Localização automática
+- [x] Dados observados das estações do INMET
+- [x] Localização automática
 - [x] Tela Sobre, metadados AppStream e manifesto Flatpak
 - [ ] Publicar no Flathub
 - [ ] Tradução (gettext)

@@ -19,6 +19,7 @@ py.install_sources(
     'clima/fontes.py',
     'clima/grafico.py',
     'clima/janela.py',
+    'clima/localizacao.py',
     'clima/modelo.py',
     'clima/observacao.py',
     'clima/prefs.py',

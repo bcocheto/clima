@@ -30,11 +30,24 @@ ZOOM_PADRAO = 7
 PASSO_MS = 650
 PAUSA_FINAL_MS = 1500  # respiro no quadro mais recente antes de recomeçar o loop
 ATUALIZAR_S = 600
-CACHE_MAX = 220  # texturas de 256x256 (~256 KB cada na GPU)
+CACHE_MAX = 220  # texturas de 256x256 (~256 KB cada); cresce se as telas abertas pedirem mais
 FALHA_S = 60  # não repetir tile que falhou por um minuto
+MOVIMENTO_REDUZIDO = "gtk-interface-reduced-motion"  # GtkSettings, desde o GTK 4.22
 
 _CACHE = OrderedDict()  # url -> Gdk.Texture, compartilhado entre o mini-radar e o diálogo
 _FALHAS = {}  # url -> instante da falha
+_DEMANDAS = {}  # RadarView na tela -> máximo de texturas que a animação dela usa
+
+
+def demanda(largura, altura, n_quadros):
+    """Máximo de texturas de um ciclo: o mapa mais cada quadro, no pior alinhamento dos tiles."""
+    colunas, linhas = math.ceil(largura / TAM) + 1, math.ceil(altura / TAM) + 1
+    return colunas * linhas * (1 + n_quadros)
+
+
+def limite_cache(demandas):
+    """Um LRU menor que o ciclo da animação despeja cada tile antes de reusá-lo e rebaixa tudo."""
+    return max(CACHE_MAX, sum(demandas))
 
 
 def _cache_get(url):
@@ -47,8 +60,40 @@ def _cache_get(url):
 def _cache_put(url, tex):
     _CACHE[url] = tex
     _CACHE.move_to_end(url)
-    while len(_CACHE) > CACHE_MAX:
+    _cache_aparar()
+
+
+def _cache_aparar():
+    limite = limite_cache(_DEMANDAS.values())
+    while len(_CACHE) > limite:
         _CACHE.popitem(last=False)
+
+
+# ---------- animação e atualização (puras) ----------
+def deve_animar(tem_quadros, na_tela, tocando, automatico, animacoes_ligadas):
+    """O play é um pedido explícito; a animação automática respeita a opção do sistema."""
+    return bool(tem_quadros and na_tela and (tocando or (automatico and animacoes_ligadas)))
+
+
+def indice_observado(quadros):
+    """Índice do último quadro medido (não previsto)."""
+    return max((i for i, q in enumerate(quadros) if not q[2]), default=0)
+
+
+def espera_atualizar(carregado_em, agora):
+    """Segundos até a próxima atualização (0 = dados vencidos)."""
+    if carregado_em is None:
+        return ATUALIZAR_S
+    return max(0, min(ATUALIZAR_S, math.ceil(carregado_em + ATUALIZAR_S - agora)))
+
+
+def animacoes_ligadas(cfg):
+    """Opções do sistema: animações ligadas e sem pedido de movimento reduzido."""
+    if not cfg.get_property("gtk-enable-animations"):
+        return False
+    if cfg.find_property(MOVIMENTO_REDUZIDO) is None:  # GTK anterior ao 4.22
+        return True
+    return cfg.get_property(MOVIMENTO_REDUZIDO) != Gtk.ReducedMotion.REDUCE
 
 
 # ---------- matemática de tiles (pura) ----------
@@ -132,6 +177,8 @@ class RadarView(Gtk.Widget):
         self.automatico = not interativo  # o mini anima sozinho; o diálogo espera o play
         self._geracao = 0
         self._atualizando = None
+        self._carregado_em = None  # time.time(): conta também o tempo com o computador dormindo
+        self._sinais = []  # (objeto, id) ligados só enquanto está na tela
         self.z = ZOOM_PADRAO
         self.cx, self.cy = mundo_px(lat, lon, self.z)
         self.host, self.quadros = "", []
@@ -161,11 +208,16 @@ class RadarView(Gtk.Widget):
 
     # --- dados ---
     def carregar(self, ao_pronto, ao_erro):
+        self._carregado_em = time.time()
+
         def trabalho():
             try:
                 host, quadros = obter_quadros()
+                if not quadros:  # falha: mantém os quadros anteriores e tenta de novo
+                    raise ValueError("sem quadros")
             except Exception as e:
-                GLib.idle_add(lambda: (ao_erro(e), False)[1])
+                erro = e  # o Python apaga `e` ao sair do except, antes de a lambda rodar
+                GLib.idle_add(lambda: (ao_erro(erro), False)[1])
                 return
             GLib.idle_add(lambda: (self._receber(host, quadros, ao_pronto), False)[1])
 
@@ -176,36 +228,92 @@ class RadarView(Gtk.Widget):
             passados = [q for q in quadros if not q[2]][-self.max_passados:]
             quadros = passados + [q for q in quadros if q[2]]
         self.host, self.quadros = host, quadros
-        passados = [i for i, q in enumerate(quadros) if not q[2]]
-        self.indice = passados[-1] if passados else 0
+        self.indice = indice_observado(quadros)
         self.queue_draw()
         ao_pronto()
         self._prefetch_todos()
         self._notificar()
-        if self.automatico and self.get_mapped():
-            self._agendar()
+        self._parar_timer()
+        self._sincronizar()
 
     # --- ciclo de vida ---
     def _animar_permitido(self):
         cfg = Gtk.Settings.get_default()
-        return bool(cfg.get_property("gtk-enable-animations")) if cfg else True
+        return animacoes_ligadas(cfg) if cfg else True
+
+    def _na_tela(self):
+        # minimizar ou trocar de área de trabalho não dispara `unmap`: a janela fica "suspensa"
+        janela = self.get_root()
+        return self.get_mapped() and not (isinstance(janela, Gtk.Window) and janela.is_suspended())
+
+    def _sincronizar(self):
+        """Liga ou desliga o timer da animação conforme o estado atual."""
+        if deve_animar(
+            self.quadros, self._na_tela(), self.tocando, self.automatico, self._animar_permitido()
+        ):
+            if self._timer is None:
+                self._agendar()
+        else:
+            self._parar_timer()
 
     def _ao_aparecer(self):
-        if self.automatico and self.quadros and self._animar_permitido():
-            self._agendar()
-        if self._atualizando is None:
-            self._atualizando = GLib.timeout_add_seconds(ATUALIZAR_S, self._reatualizar)
+        cfg = Gtk.Settings.get_default()
+        for obj, sinal, fn in (
+            (self.get_root(), "notify::suspended", self._ao_mudar_suspensao),
+            (cfg, "notify::gtk-enable-animations", self._ao_mudar_animacoes),
+            (cfg, f"notify::{MOVIMENTO_REDUZIDO}", self._ao_mudar_animacoes),
+        ):
+            if obj is not None:
+                self._sinais.append((obj, obj.connect(sinal, fn)))
+        self._registrar_demanda()
+        self._ao_mudar_animacoes()
+        self._agendar_atualizacao()
 
     def _ao_sumir(self):
+        for obj, sinal in self._sinais:
+            obj.disconnect(sinal)
+        self._sinais.clear()
         self._parar_timer()
+        self._parar_atualizacao()
+        if _DEMANDAS.pop(self, None):
+            _cache_aparar()
+
+    def _ao_mudar_suspensao(self, *_):
+        self._sincronizar()
+        self._agendar_atualizacao()
+
+    def _ao_mudar_animacoes(self, *_):
+        if self.automatico and not self._animar_permitido():
+            self.ir_para(indice_observado(self.quadros))  # parado, mostra a última medição
+        self._sincronizar()
+
+    def _parar_atualizacao(self):
         if self._atualizando is not None:
             GLib.source_remove(self._atualizando)
             self._atualizando = None
 
+    def _agendar_atualizacao(self):
+        self._parar_atualizacao()
+        if self._na_tela():
+            espera = espera_atualizar(self._carregado_em, time.time())
+            self._atualizando = GLib.timeout_add_seconds(espera, self._reatualizar)
+
     def _reatualizar(self):
+        self._atualizando = None
+        self._carregado_em = time.time()
         if self.quadros:
-            self.carregar(lambda: None, lambda e: None)
-        return True
+            self.carregar(lambda: None, self._falhou_atualizar)
+        self._agendar_atualizacao()
+        return False
+
+    def _falhou_atualizar(self, _e):
+        # ao acordar o computador a rede pode demorar: tenta de novo logo, não em ATUALIZAR_S
+        self._carregado_em = time.time() - ATUALIZAR_S + FALHA_S
+        self._agendar_atualizacao()
+
+    def _registrar_demanda(self):
+        if self.get_mapped():
+            _DEMANDAS[self] = demanda(self.get_width(), self.get_height(), len(self.quadros))
 
     def definir_cidade(self, lat, lon):
         if (lat, lon) == (self.lat, self.lon):
@@ -246,16 +354,13 @@ class RadarView(Gtk.Widget):
     def tocar(self, sim):
         self.tocando = sim
         self._parar_timer()
-        if sim:
-            self._agendar()
+        self._sincronizar()
 
     def _avancar(self):
         self._timer = None
-        if not self.quadros or not self.get_mapped():
-            return False
-        self.ir_para((self.indice + 1) % len(self.quadros))
-        if self.tocando or self.automatico:
-            self._agendar()
+        if self.quadros and self._na_tela():
+            self.ir_para((self.indice + 1) % len(self.quadros))
+        self._sincronizar()
         return False
 
     def parar(self):
@@ -301,6 +406,8 @@ class RadarView(Gtk.Widget):
         geracao = self._geracao
 
         def trabalho():
+            if geracao != self._geracao:  # a cidade mudou com este tile ainda na fila
+                return
             try:
                 tex = Gdk.Texture.new_from_bytes(GLib.Bytes.new(baixar(url)))
             except Exception:
@@ -322,6 +429,7 @@ class RadarView(Gtk.Widget):
             self.queue_draw()
 
     def _prefetch_todos(self):
+        self._registrar_demanda()
         # ordem importa (fila FIFO): mapa, depois o quadro atual, depois os demais quadros
         tiles = [(tx, ty) for tx, ty, *_ in self._visiveis()]
         for tx, ty in tiles:

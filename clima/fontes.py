@@ -4,10 +4,12 @@
 As funções `_parse_*`, `avisos_da_cidade` etc. são puras (testáveis sem rede).
 """
 import json
+import math
 import os
 import re
+import time
 import unicodedata
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
@@ -15,6 +17,7 @@ from .api import obter_json
 
 INMET_AVISOS = "https://apiprevmet3.inmet.gov.br/avisos/ativos"
 INMET_PREVISAO = "https://apiprevmet3.inmet.gov.br/previsao/{}"
+INMET_ESTACAO = "https://apiprevmet3.inmet.gov.br/estacao/proxima/{}"
 IBGE_MUNICIPIOS = "https://servicodados.ibge.gov.br/api/v1/localidades/municipios"
 CPTEC_BUSCA = "https://brasilapi.com.br/api/cptec/v1/cidade/{}"
 CPTEC_PREVISAO = "https://brasilapi.com.br/api/cptec/v1/clima/previsao/{}/{}"
@@ -56,13 +59,19 @@ def _pasta_cache():
     return base / "clima"
 
 
+def municipios_em_cache():
+    """Lista do IBGE já guardada em disco, sem tocar na rede (None se não houver)."""
+    try:
+        return json.loads((_pasta_cache() / "municipios.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
 def carregar_municipios():
     """Lista [{id, nome, uf}] do IBGE; baixa uma vez e guarda em ~/.cache/clima."""
+    if (guardada := municipios_em_cache()) is not None:
+        return guardada
     caminho = _pasta_cache() / "municipios.json"
-    try:
-        return json.loads(caminho.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        pass
     lista = []
     for m in obter_json(IBGE_MUNICIPIOS, timeout=60):
         uf = None
@@ -216,6 +225,73 @@ def parse_previsao_inmet(dados, ibge):
 
 def previsao_inmet(ibge):
     return parse_previsao_inmet(obter_json(INMET_PREVISAO.format(ibge), timeout=30), ibge)
+
+
+# ---------- estação automática do INMET ----------
+ESTACAO_VALIDADE_S = 600  # o dado é horário; não vale consultar a cada atualização
+ESTACAO_IDADE_MAX_S = 2 * 3600
+ESTACAO_ADIANTO_MAX_S = 600  # tolerância para relógios fora de sincronia
+_estacoes = {}  # {ibge: (instante da consulta, observação ou None)}
+
+
+def _float(valor):
+    try:
+        numero = float(valor)
+    except (TypeError, ValueError):
+        return None
+    return numero if math.isfinite(numero) else None
+
+
+def parse_estacao(resposta):
+    """Última observação horária da estação (ou None se faltar posição, hora ou temperatura)."""
+    dados = resposta.get("dados") or {}
+    lat, lon = _float(dados.get("VL_LATITUDE")), _float(dados.get("VL_LONGITUDE"))
+    temp = _float(dados.get("TEM_INS"))
+    try:
+        hora = datetime.strptime(
+            f'{dados.get("DT_MEDICAO")} {dados.get("HR_MEDICAO")}', "%Y-%m-%d %H%M"
+        ).replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+    if lat is None or lon is None or temp is None:
+        return None
+    umidade, chuva = _float(dados.get("UMD_INS")), _float(dados.get("CHUVA"))
+    return {
+        "estacao": dados.get("CD_ESTACAO"),
+        "nome": (dados.get("DC_NOME") or dados.get("CD_ESTACAO") or "").title(),
+        "lat": lat,
+        "lon": lon,
+        "instante": hora.timestamp(),
+        "temp": temp,
+        "umidade": umidade if umidade is not None and 0 <= umidade <= 100 else None,
+        "chuva_mm": chuva if chuva is not None and chuva >= 0 else None,  # acumulado da última hora
+    }
+
+
+def estacao_recente(obs, agora=None):
+    agora = time.time() if agora is None else agora
+    return obs is not None and (
+        -ESTACAO_ADIANTO_MAX_S <= agora - obs["instante"] <= ESTACAO_IDADE_MAX_S
+    )
+
+
+def estacao_inmet(cidade):
+    """Observação recente da estação mais próxima do município, ou None.
+
+    Só usa o código IBGE já conhecido: baixar a lista de municípios aqui atrasaria o "agora"
+    (as fontes oficiais fazem isso em segundo plano). Falhas também ficam em cache.
+    """
+    ibge = cidade.get("ibge") or escolher_municipio(municipios_em_cache() or [], cidade)
+    if not ibge:
+        return None
+    consulta, obs = _estacoes.get(ibge, (None, None))
+    if consulta is None or time.time() - consulta >= ESTACAO_VALIDADE_S:
+        try:
+            obs = parse_estacao(obter_json(INMET_ESTACAO.format(ibge), timeout=5))
+        except Exception:  # INMET fora do ar ou resposta inesperada
+            obs = None
+        _estacoes[ibge] = (time.time(), obs)
+    return obs if estacao_recente(obs) else None
 
 
 # ---------- previsão do CPTEC/INPE (BrasilAPI) ----------

@@ -50,6 +50,7 @@ class Janela(Adw.ApplicationWindow):
         self._avisos_cache = (0, [])
         self._avisos_vistos = {}  # chave -> ids de avisos já conhecidos
         self._lock = threading.Lock()
+        self._fontes_br = cfg.get("fontes_br")  # para notar quando a preferência muda
 
         acao = Gio.SimpleAction.new("preferencias", None)
         acao.connect("activate", lambda *_: Preferencias(self._ao_mudar_config).present(self))
@@ -364,7 +365,10 @@ class Janela(Adw.ApplicationWindow):
             if self.cidade is cidade and k in self.dados:
                 self._mostrar(cidade, self.dados[k])
 
-        em_thread(lambda: observacao.previsao_refinada(cidade["lat"], cidade["lon"]), ok, erro)
+        oficial = cidade if self._fontes_ativas(cidade) else None
+        em_thread(
+            lambda: observacao.previsao_refinada(cidade["lat"], cidade["lon"], oficial), ok, erro
+        )
 
     def _mostrar(self, cidade, d):
         atual = d["current"]
@@ -448,8 +452,10 @@ class Janela(Adw.ApplicationWindow):
             Gtk.License.CUSTOM,
             'Dados meteorológicos de <a href="https://open-meteo.com/">Open-Meteo.com</a> '
             '(licença <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).\n\n'
-            "Para cidades no Brasil: avisos e previsões do INMET, previsão do CPTEC/INPE "
-            "(via BrasilAPI) e códigos de município do IBGE.",
+            "Para cidades no Brasil: avisos, previsões e estações do INMET, previsão do CPTEC/INPE "
+            "(via BrasilAPI) e códigos de município do IBGE.\n\n"
+            'Nome da cidade em "Usar minha localização": Nominatim, dados © colaboradores do '
+            '<a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> (licença ODbL).',
         )
         d.present(self)
 
@@ -462,6 +468,9 @@ class Janela(Adw.ApplicationWindow):
         self._armar_timer()
         if self.cidade is not None:
             self._buscar_oficiais(self.cidade)
+        if cfg.get("fontes_br") != self._fontes_br:  # a estação do INMET entra ou sai do "agora"
+            self._fontes_br = cfg.get("fontes_br")
+            self._buscar_todas()
 
     def _armar_timer(self):
         if self._timer:
@@ -479,7 +488,8 @@ class Janela(Adw.ApplicationWindow):
         def trabalho():
             for c in cidades:
                 try:
-                    d = observacao.previsao_refinada(c["lat"], c["lon"])
+                    oficial = c if self._fontes_ativas(c) else None
+                    d = observacao.previsao_refinada(c["lat"], c["lon"], oficial)
                 except Exception:
                     continue
                 main_thread(self._ao_receber, c, d)
