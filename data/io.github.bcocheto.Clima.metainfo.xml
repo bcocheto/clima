@@ -79,6 +79,12 @@
   </supports>
 
   <releases>
+    <release version="0.2.0" date="2026-12-28">
+      <description>
+        <p>Automatic location, a more accurate "now" (consensus of models, METAR, INMET weather stations and radar), rain radar with an animated mini radar, and fixes so the radar pauses when the window is minimized and respects reduced motion.</p>
+        <p xml:lang="pt">Localização automática, "agora" mais preciso (consenso de modelos, METAR, estações do INMET e radar), radar de chuva com mini-radar animado e correções para o radar pausar com a janela minimizada e respeitar o movimento reduzido.</p>
+      </description>
+    </release>
     <release version="0.1.1" date="2026-11-10">
       <description>
         <p>About dialog with data source credits, desktop and AppStream metadata, and Flatpak packaging.</p>

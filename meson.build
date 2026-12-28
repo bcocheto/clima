@@ -1,5 +1,5 @@
 project('clima',
-  version: '0.1.1',
+  version: '0.2.0',
   meson_version: '>= 0.62.0',
   license: 'GPL-3.0-or-later',
 )
