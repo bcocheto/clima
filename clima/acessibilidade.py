@@ -60,12 +60,13 @@ def resumo_horas(horas, fmt_temp):
     """Alternativa em texto do gráfico; `horas` é a saída de `modelo.horas_seguintes`."""
     if not horas:
         return "Sem dados para as próximas horas."
-    temps = [h[1] for h in horas]
+    temps = [h[1] for h in horas if h[1] is not None]  # a API pode mandar hora sem medição
     pico = max(horas, key=lambda h: h[2])
-    texto = (
-        f"Próximas {len(horas)} horas: temperatura entre "
-        f"{fmt_temp(min(temps))} e {fmt_temp(max(temps))}. "
-    )
+    texto = f"Próximas {len(horas)} horas: "
+    if temps:
+        texto += f"temperatura entre {fmt_temp(min(temps))} e {fmt_temp(max(temps))}. "
+    else:
+        texto += "sem dados de temperatura. "
     periodos = periodos_de_chuva(horas)
     if not periodos:
         return texto + f"Pouca chance de chuva, no máximo {pico[2]}%."

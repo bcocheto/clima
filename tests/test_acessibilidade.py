@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import isolamento  # noqa: F401
@@ -47,6 +48,17 @@ class TestTextos(unittest.TestCase):
             "Próximas 2 horas: temperatura entre 20° e 21°. Pouca chance de chuva, no máximo 20%.",
         )
         self.assertEqual(a11y.resumo_horas([], GRAUS), "Sem dados para as próximas horas.")
+
+    def test_resumo_com_hora_sem_temperatura(self):
+        com_buraco = [("10:00", None, 0, 2), ("11:00", 21, 0, 2)]
+        self.assertIn("entre 21° e 21°", a11y.resumo_horas(com_buraco, GRAUS))
+        self.assertIn("sem dados de temperatura", a11y.resumo_horas(com_buraco[:1], GRAUS))
+
+    def test_meson_instala_todos_os_modulos(self):
+        raiz = Path(__file__).resolve().parent.parent
+        lista = (raiz / "meson.build").read_text()
+        for modulo in (raiz / "clima").glob("*.py"):
+            self.assertIn(f"'clima/{modulo.name}'", lista)
 
     def test_radar(self):
         self.assertEqual(a11y.descricao_radar(), "")

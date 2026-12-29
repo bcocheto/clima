@@ -653,6 +653,7 @@ class MiniRadar(Gtk.Overlay):
         self.abrir_dialogo = abrir_dialogo
         self.cidade = None
         self._ok = False
+        self._falhou = False
         self._chovendo = None  # segundo o consenso das fontes; None = sem informação
         self._lido = None  # último (nome, descrição) entregues ao leitor de tela
         self.radar = RadarView(
@@ -696,9 +697,10 @@ class MiniRadar(Gtk.Overlay):
         """Só repassa quando muda: a animação troca de quadro várias vezes por segundo."""
         cidade = f' em {self.cidade["nome"]}' if self.cidade else ""
         estado = self.estado.get_label() if self.estado.get_visible() else None
-        acao = "tentar de novo" if not self._ok else "abrir em tela cheia"
+        # carregando, o cartão ainda não oferece ação nenhuma
+        acao = ", tentar de novo" if self._falhou else ", abrir em tela cheia" if self._ok else ""
         lido = (
-            f"Radar de chuva{cidade}, {acao}",
+            f"Radar de chuva{cidade}{acao}",
             descricao_radar(self.radar.hora_observada(), self._chovendo, estado),
         )
         if lido != self._lido:
@@ -713,6 +715,7 @@ class MiniRadar(Gtk.Overlay):
         self._descrever()
 
     def _carregar(self):
+        self._falhou = False
         self._mostrar_estado("Carregando radar…")
         anunciar(self, "Carregando radar")
         self.radar.carregar(self._pronto, self._erro)
@@ -722,7 +725,7 @@ class MiniRadar(Gtk.Overlay):
         self._mostrar_estado(None if self._ok else "Radar sem dados")
 
     def _erro(self, _e):
-        self._ok = False
+        self._ok, self._falhou = False, True
         self._mostrar_estado("Radar indisponível · clique para tentar de novo")
         anunciar(self, "Radar indisponível. Ative o radar para tentar de novo.")
 
