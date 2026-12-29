@@ -4,9 +4,11 @@ import json
 import urllib.parse
 import urllib.request
 
+from . import __version__
+
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
-USER_AGENT = "clima-gtk/0.1"
+USER_AGENT = f"clima-gtk/{__version__}"
 
 
 def obter_json(url, params=None, timeout=20):
