@@ -122,6 +122,12 @@ def celula(dados_fonte, data, dica):
     return f'{cfg.fmt_temp(x["max"])} / {cfg.fmt_temp(x["min"])}', dica(x)
 
 
+def parada_unica(textos):
+    """Uma fonte com o mesmo "…" ou "—" em todos os dias é dita de uma vez: o Tab para só na
+    primeira célula dela, e não em cada uma para ouvir o mesmo."""
+    return len(set(textos)) == 1 and textos[0] in ("…", "—")
+
+
 def texto_rodape(inmet):
     extra = ""
     if inmet:
@@ -178,17 +184,23 @@ class SecaoFontes(Gtk.Box):
 
         for i, (nome, celulas) in enumerate(linhas, start=1):
             self._grade.attach(rotulo(nome, ["heading"]), 0, i, 1, 1)
+            unica = parada_unica([texto for texto, _tip in celulas])
             for j, (dia, (texto, tip)) in enumerate(zip(nomes_dias, celulas), start=1):
                 # GtkLabel e GtkBox não param o Tab em si mesmos; o GtkOverlay para
                 cel = Gtk.Overlay(
-                    halign=Gtk.Align.CENTER, tooltip_text=tip, focusable=True,
+                    halign=Gtk.Align.CENTER, tooltip_text=tip, focusable=not unica or j == 1,
                     css_classes=["clima-foco"], accessible_role=Gtk.AccessibleRole.GROUP,
                     child=rotulo(
                         texto, ["clima-valor"], accessible_role=Gtk.AccessibleRole.PRESENTATION
                     ),
                 )
-                nomear(cel, frase_fonte(nome, dia, texto), tip)
+                if unica and j == 1:
+                    todos = f"próximos {len(celulas)} dias"
+                    nomear(cel, frase_fonte(nome, todos, texto), "")
+                else:
+                    nomear(cel, frase_fonte(nome, dia, texto), tip)
                 self._grade.attach(cel, j, i, 1, 1)
                 self._celulas[i, j] = cel
         if focada in self._celulas:
-            self._celulas[focada].grab_focus()
+            alvo = self._celulas[focada]
+            (alvo if alvo.get_focusable() else self._celulas[focada[0], 1]).grab_focus()

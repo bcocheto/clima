@@ -1,5 +1,7 @@
 """Peças da tela de previsão. Os blocos de detalhe passam todos por `Bloco` (para um dado novo,
 basta uma linha em `DETALHES`); os cartões dos próximos dias, por `bloco_dia`."""
+import weakref
+
 from gi.repository import Gtk
 
 from . import modelo
@@ -14,6 +16,22 @@ _MUDO = Gtk.AccessibleRole.PRESENTATION
 
 def rotulo(texto="", classes=(), **kw):
     return Gtk.Label(label=texto, xalign=0, css_classes=list(classes), **kw)
+
+
+def fraco(metodo, *fixos):
+    """Callback de sinal que não segura o dono do método; recebe `fixos` no lugar dos argumentos.
+
+    Um filho que chama um método da janela (ou um controlador de eventos, do próprio widget) forma
+    um ciclo que passa pelas referências do GTK. O coletor do Python não enxerga esse ciclo, e a
+    janela ficaria na memória depois de fechada.
+    """
+    ref = weakref.WeakMethod(metodo)
+
+    def chamar(*recebidos):
+        vivo = ref()
+        return vivo(*(fixos or recebidos)) if vivo else None
+
+    return chamar
 
 
 def limpar(container):
@@ -99,14 +117,24 @@ class Bloco(Gtk.Box):
             css_classes=["clima-card"], tooltip_text=dica,
         )
         self._titulo, self._dica = titulo, dica
+        self._quando = "agora"
         self.append(rotulo(titulo, ["clima-meta"], accessible_role=_MUDO))
         self._valor = rotulo(classes=["clima-valor"], accessible_role=_MUDO)
         self.append(self._valor)
 
     def definir(self, texto):
         self._valor.set_label(texto)
+        self._nomear()
+
+    def datar(self, quando):
+        """O título na tela não muda; a data da medição aparece no topo dos detalhes."""
+        self._quando = quando
+        self._nomear()
+
+    def _nomear(self):
         # o foco do teclado para no FlowBoxChild em volta, então é ele que leva a frase
-        nomear(self.get_parent() or self, frase_bloco(self._titulo, texto), self._dica)
+        titulo = self._titulo.replace("agora", self._quando)
+        nomear(self.get_parent() or self, frase_bloco(titulo, self._valor.get_label()), self._dica)
 
 
 class GradeDetalhes(Gtk.FlowBox):
@@ -127,6 +155,12 @@ class GradeDetalhes(Gtk.FlowBox):
     def mostrar(self, d):
         for bloco, valor in self._blocos:
             bloco.definir(valor(d))
+
+    def datar(self, quando):
+        """`quando`: "agora" ou o momento da medição, para quem ouve em vez de ver."""
+        nomear(self, f"Detalhes do tempo {quando}")
+        for bloco, _valor in self._blocos:
+            bloco.datar(quando)
 
 
 def bloco_dia(i, d):

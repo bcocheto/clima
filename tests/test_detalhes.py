@@ -1,7 +1,10 @@
 import unittest
+import weakref
+from types import MethodType
+from unittest import mock
 
 import isolamento  # noqa: F401
-from clima import modelo
+from clima import blocos, modelo
 from clima.blocos import DETALHES
 from clima.config import Config
 
@@ -106,6 +109,51 @@ class TestCacheAntigo(unittest.TestCase):
                        "Ponto de orvalho", "Visibilidade", "Qualidade do ar",
                        "MP2,5 · MP10 (µg/m³)"):
             self.assertEqual(textos[titulo], "indisponível", titulo)
+
+
+class TestIdadeDosDetalhes(unittest.TestCase):
+    def test_nome_do_bloco_acompanha_a_medicao(self):
+        falso = mock.Mock(_titulo="Índice UV agora", _dica="d", _quando="agora")
+        falso._valor.get_label.return_value = "5 moderado"
+        falso._nomear = MethodType(blocos.Bloco._nomear, falso)
+        with mock.patch.object(blocos, "nomear") as nomear:
+            blocos.Bloco.datar(falso, "ontem às 14:05")
+            blocos.Bloco.definir(falso, "5 moderado")  # um valor novo não perde a data
+            blocos.Bloco.datar(falso, "agora")
+        self.assertEqual([c.args[1] for c in nomear.call_args_list], [
+            "Índice UV ontem às 14:05: 5 moderado", "Índice UV ontem às 14:05: 5 moderado",
+            "Índice UV agora: 5 moderado"])
+
+    def test_grade_repassa_a_data(self):
+        bloco = mock.Mock()
+        falsa = mock.Mock(_blocos=[(bloco, None)])
+        with mock.patch.object(blocos, "nomear") as nomear:
+            blocos.GradeDetalhes.datar(falsa, "às 14:05")
+        nomear.assert_called_once_with(falsa, "Detalhes do tempo às 14:05")
+        bloco.datar.assert_called_once_with("às 14:05")
+
+
+class TestFraco(unittest.TestCase):
+    class Dono:
+        def __init__(self):
+            self.recebido = []
+
+        def ouvir(self, *args):
+            self.recebido.append(args)
+            return True
+
+    def test_repassa_os_argumentos_ou_os_fixos(self):
+        dono = self.Dono()
+        self.assertTrue(blocos.fraco(dono.ouvir)("botao", 1))
+        blocos.fraco(dono.ouvir, "cidade")("botao")
+        self.assertEqual(dono.recebido, [("botao", 1), ("cidade",)])
+
+    def test_nao_segura_o_dono(self):
+        dono = self.Dono()
+        ref, chamar = weakref.ref(dono), blocos.fraco(dono.ouvir)
+        del dono
+        self.assertIsNone(ref())
+        self.assertIsNone(chamar("botao"))
 
 
 if __name__ == "__main__":

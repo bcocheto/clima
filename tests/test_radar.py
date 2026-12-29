@@ -1,5 +1,5 @@
 import unittest
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 from unittest import mock
 
 import isolamento  # noqa: F401
@@ -161,6 +161,104 @@ class TestFalhas(unittest.TestCase):
         with mock.patch.object(busca.api, "buscar_cidades", side_effect=OSError("sem rede")):
             rodar_em_thread(busca, lambda: busca.DialogoBusca._buscar(dialogo))
         dialogo._mostrar.assert_called_once_with("Lisboa", [], "sem rede")
+
+
+class TestCargaDoMiniRadar(unittest.TestCase):
+    """Quando o cartão carrega e o que ele anuncia, sobre um objeto falso (sem display)."""
+
+    A = {"nome": "A", "lat": 1, "lon": 1}
+    B = {"nome": "B", "lat": 2, "lon": 2}
+
+    def setUp(self):
+        self.mini = m = mock.Mock(
+            cidade=None, _ok=False, _falhou=False, _carregando=False, _pedido_manual=False,
+            _tentado_em=None, _anunciado=None,
+        )
+        m.radar = mock.Mock(lat=0, lon=0, quadros=[])
+        m.radar.definir_cidade.side_effect = lambda lat, lon: setattr(m.radar, "lat", lat) or \
+            setattr(m.radar, "lon", lon)
+        for nome in ("definir_cidade", "esquecer_falha", "_carregar", "_pronto", "_erro",
+                     "_ao_clicar"):
+            setattr(m, nome, MethodType(getattr(radar.MiniRadar, nome), m))
+        self.relogio = 1000.0
+        for alvo, nome, novo in ((radar, "anunciar", None),
+                                 (radar.time, "monotonic", lambda: self.relogio)):
+            remendo = mock.patch.object(alvo, nome, **({"new": novo} if novo else {}))
+            falso = remendo.start()
+            self.addCleanup(remendo.stop)
+            if nome == "anunciar":
+                self.anunciar = falso
+
+    def ouvido(self):
+        textos = [c.args[1] for c in self.anunciar.call_args_list if c.args[1]]
+        self.anunciar.reset_mock()
+        return textos
+
+    def cargas(self):
+        return self.mini.radar.carregar.call_count
+
+    def falhar(self):
+        self.mini._erro(OSError())
+
+    def test_redesenho_durante_a_carga_nao_carrega_de_novo(self):
+        for _ in range(3):
+            self.mini.definir_cidade(self.A)
+        self.assertEqual(self.cargas(), 1)
+        self.assertEqual(self.ouvido(), ["Carregando radar"])
+
+    def test_redesenho_depois_da_falha_so_tenta_com_o_tempo(self):
+        self.mini.definir_cidade(self.A)
+        self.falhar()
+        self.assertEqual(len(self.ouvido()), 2)  # carregando, indisponível
+        for _ in range(3):
+            self.mini.definir_cidade(self.A)
+        self.assertEqual(self.cargas(), 1)
+        self.relogio += radar.FALHA_S
+        self.mini.definir_cidade(self.A)
+        self.assertEqual(self.cargas(), 2)
+        self.falhar()
+        self.assertEqual(self.ouvido(), [])  # continua como já foi dito
+
+    def test_outra_cidade_ou_atualizar_tentam_ja(self):
+        self.mini.definir_cidade(self.A)
+        self.falhar()
+        self.mini.definir_cidade(self.B)
+        self.assertEqual(self.cargas(), 2)
+        self.falhar()
+        self.mini.esquecer_falha()
+        self.mini.definir_cidade(self.B)
+        self.assertEqual(self.cargas(), 3)
+
+    def test_clique_anuncia_sempre_o_resultado(self):
+        self.mini.definir_cidade(self.A)
+        self.falhar()
+        self.ouvido()
+        for _ in range(2):
+            self.mini._ao_clicar()
+            self.falhar()
+            self.assertEqual(self.ouvido(), [
+                "Carregando radar", "Radar indisponível. Ative o radar para tentar de novo."])
+        self.mini._ao_clicar()
+        self.mini.radar.quadros = [1]
+        self.mini._pronto()
+        self.assertEqual(self.ouvido(), ["Carregando radar", "Radar carregado"])
+        self.mini._ao_clicar()  # com o radar no ar, abre o diálogo
+        self.mini.abrir_dialogo.assert_called_once()
+
+    def test_clique_sem_quadros_nao_diz_carregado(self):
+        self.mini._ao_clicar()
+        self.mini._pronto()
+        self.assertEqual(self.ouvido(), ["Carregando radar", "Radar sem dados"])
+
+    def test_clique_durante_a_carga_automatica(self):
+        self.mini.definir_cidade(self.A)
+        self.ouvido()
+        self.mini._ao_clicar()
+        self.mini.definir_cidade(self.A)  # um redesenho não apaga o pedido
+        self.assertEqual(self.cargas(), 1)
+        self.mini.radar.quadros = [1]
+        self.mini._pronto()
+        self.assertEqual(self.ouvido(), ["Radar carregado"])
 
 
 if __name__ == "__main__":
