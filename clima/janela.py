@@ -38,6 +38,7 @@ class Janela(Adw.ApplicationWindow):
         self.controlador = controlador
         self._ambiente = None
         self._prefs = None
+        self._dialogos = set()  # os que estão abertos; ver `_abrir_dialogo`
         self._linhas = {}  # chave da cidade -> (ícone, temperatura, linha) na barra lateral
         self._estado_anunciado = None  # (estado, chave da cidade) já dito ao leitor de tela
         self._pedido_manual = False  # quem pediu para atualizar espera ouvir o resultado
@@ -67,6 +68,7 @@ class Janela(Adw.ApplicationWindow):
             self.controlador.disconnect(s)
         self._sinais = []
         self.controlador.cidade = None
+        self._dialogos.clear()
         self.mini_radar.parar()
 
     # ---------- interface ----------
@@ -314,10 +316,27 @@ class Janela(Adw.ApplicationWindow):
     def _abrir_radar(self, *_):
         cidade = self.controlador.cidade
         if cidade:
-            DialogoRadar(cidade, _chovendo(self.controlador.previsao_de(cidade))).present(self)
+            self._abrir_dialogo(
+                DialogoRadar(cidade, _chovendo(self.controlador.previsao_de(cidade)))
+            )
 
     def _abrir_busca(self, *_):
-        DialogoBusca(fraco(self._adicionar)).present(self)
+        self._abrir_dialogo(DialogoBusca(fraco(self._adicionar)))
+
+    def _abrir_dialogo(self, dialogo):
+        """Mostra o diálogo e o guarda até fechar.
+
+        O GTK só segura a parte dele: sem uma referência no Python, o objeto daqui some com o
+        diálogo ainda na tela, e os callbacks feitos com `fraco` deixam de responder.
+        """
+        self._dialogos.add(dialogo)
+        dialogo.connect("closed", fraco(self._ao_fechar_dialogo))
+        dialogo.present(self)
+
+    def _ao_fechar_dialogo(self, dialogo):
+        self._dialogos.discard(dialogo)
+        if dialogo is self._prefs:
+            self._prefs = None
 
     def _adicionar(self, cidade):
         self._popular_cidades(self.controlador.store.adicionar(cidade))  # selecionar já busca
@@ -535,11 +554,7 @@ class Janela(Adw.ApplicationWindow):
     # ---------- preferências ----------
     def _abrir_preferencias(self, *_):
         self._prefs = Preferencias(fraco(self._ao_mudar_config))
-        self._prefs.connect("closed", fraco(self._ao_fechar_preferencias))
-        self._prefs.present(self)
-
-    def _ao_fechar_preferencias(self, *_):
-        self._prefs = None
+        self._abrir_dialogo(self._prefs)
 
     def segundo_plano_recusado(self, texto):
         """O app desfez a preferência porque o sistema não a permitiu."""

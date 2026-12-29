@@ -182,6 +182,41 @@ class TestAbrirRadar(unittest.TestCase):
                 falsa.controlador.previsao_de.return_value = p
                 janela.Janela._abrir_radar(falsa)
                 dialogo.assert_called_once_with(CIDADE, esperado)
+                falsa._abrir_dialogo.assert_called_once_with(dialogo.return_value)
+
+
+class TestDialogosAbertos(unittest.TestCase):
+    """Quem usa `fraco` some com o diálogo na tela se a janela não o guardar."""
+
+    class Falsa:
+        _abrir_dialogo = janela.Janela._abrir_dialogo
+        _ao_fechar_dialogo = janela.Janela._ao_fechar_dialogo
+        _abrir_busca = janela.Janela._abrir_busca
+        _abrir_preferencias = janela.Janela._abrir_preferencias
+
+        def __init__(self):
+            self._dialogos, self._prefs = set(), None
+
+        def _adicionar(self, _cidade): ...
+
+        def _ao_mudar_config(self): ...
+
+    def test_guarda_ate_fechar(self):
+        falsa = self.Falsa()
+        with mock.patch.object(janela, "DialogoBusca") as busca, \
+                mock.patch.object(janela, "Preferencias") as prefs:
+            falsa._abrir_busca()
+            falsa._abrir_preferencias()
+        busca, prefs = busca.return_value, prefs.return_value
+        self.assertEqual(falsa._dialogos, {busca, prefs})
+        for dialogo in (busca, prefs):
+            dialogo.present.assert_called_once_with(falsa)
+        sinal, ao_fechar = busca.connect.call_args.args
+        self.assertEqual(sinal, "closed")
+        ao_fechar(busca)
+        self.assertEqual((falsa._dialogos, falsa._prefs), ({prefs}, prefs))
+        prefs.connect.call_args.args[1](prefs)
+        self.assertEqual((falsa._dialogos, falsa._prefs), (set(), None))
 
 
 if __name__ == "__main__":

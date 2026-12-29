@@ -11,6 +11,7 @@ gi.require_version("Pango", "1.0")
 from gi.repository import Adw, Gdk, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
 from .acessibilidade import anunciar, frase_hora, nomear, resumo_horas  # noqa: E402
+from .blocos import fraco  # noqa: E402
 from .codigos import descrever  # noqa: E402
 from .config import cfg  # noqa: E402
 from .modelo import INDISPONIVEL  # noqa: E402
@@ -33,15 +34,15 @@ class Grafico(Gtk.Widget):
         self.horas = []  # [(HH:MM, temperatura, prob. chuva %, código do tempo)]
         self.hover = None
         mov = Gtk.EventControllerMotion()
-        mov.connect("motion", self._ao_mover)
-        mov.connect("leave", self._ao_sair)
+        mov.connect("motion", fraco(self._ao_mover))
+        mov.connect("leave", fraco(self._ao_sair))
         self.add_controller(mov)
-        self.connect("query-tooltip", self._dica)
+        self.connect("query-tooltip", fraco(self._dica))
         teclado = Gtk.EventControllerKey()
-        teclado.connect("key-pressed", self._ao_teclar)
+        teclado.connect("key-pressed", fraco(self._ao_teclar))
         self.add_controller(teclado)
         foco = Gtk.EventControllerFocus()
-        foco.connect("leave", self._ao_sair)
+        foco.connect("leave", fraco(self._ao_sair))
         self.add_controller(foco)
 
     def set_horas(self, horas):

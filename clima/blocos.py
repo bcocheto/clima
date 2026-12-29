@@ -24,6 +24,8 @@ def fraco(metodo, *fixos):
     Um filho que chama um método da janela (ou um controlador de eventos, do próprio widget) forma
     um ciclo que passa pelas referências do GTK. O coletor do Python não enxerga esse ciclo, e a
     janela ficaria na memória depois de fechada.
+
+    Em troca, alguém precisa guardar o dono: se o objeto Python dele sumir, o callback vira um nada.
     """
     ref = weakref.WeakMethod(metodo)
 

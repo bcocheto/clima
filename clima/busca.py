@@ -2,6 +2,7 @@ from gi.repository import Adw, Gio, GLib, Gtk
 
 from . import api, localizacao
 from .acessibilidade import anunciar, frase_resultados, nomear
+from .blocos import fraco
 
 
 class DialogoBusca(Adw.Dialog):
@@ -14,7 +15,7 @@ class DialogoBusca(Adw.Dialog):
         self._debounce = None
         self._consulta = ""
         self._localizando = None  # Gio.Cancellable enquanto busca a localização
-        self.connect("closed", lambda *_: self._cancelar_localizacao())
+        self.connect("closed", fraco(self._cancelar_localizacao))
 
         tv = Adw.ToolbarView()
         tv.add_top_bar(Adw.HeaderBar())
@@ -23,10 +24,10 @@ class DialogoBusca(Adw.Dialog):
             margin_top=12, margin_bottom=12, margin_start=12, margin_end=12,
         )
         self.entrada = Gtk.SearchEntry(placeholder_text="Nome da cidade")
-        self.entrada.connect("search-changed", self._ao_digitar)
+        self.entrada.connect("search-changed", fraco(self._ao_digitar))
         nomear(self.entrada, "Nome da cidade")
         # o campo consome o Esc; sem isto o diálogo não fecharia pelo teclado
-        self.entrada.connect("stop-search", lambda *_: self.close())
+        self.entrada.connect("stop-search", fraco(self._ao_desistir))
         box.append(self.entrada)
 
         self.btn_local = Gtk.Button(
@@ -35,19 +36,22 @@ class DialogoBusca(Adw.Dialog):
             ),
             visible=localizacao.disponivel(),
         )
-        self.btn_local.connect("clicked", self._ao_localizar)
+        self.btn_local.connect("clicked", fraco(self._ao_localizar))
         box.append(self.btn_local)
 
         self.status = Gtk.Label(css_classes=["dim-label"], wrap=True)
         box.append(self.status)
 
         self.lista = Gtk.ListBox(css_classes=["boxed-list"], selection_mode=Gtk.SelectionMode.NONE)
-        self.lista.connect("row-activated", self._ao_ativar)
+        self.lista.connect("row-activated", fraco(self._ao_ativar))
         nomear(self.lista, "Resultados da busca")
         box.append(Gtk.ScrolledWindow(child=self.lista, vexpand=True))
         tv.set_content(box)
         self.set_child(tv)
         self.set_focus(self.entrada)
+
+    def _ao_desistir(self, *_):
+        self.close()
 
     def _ao_digitar(self, entrada):
         self._cancelar_localizacao()
@@ -81,7 +85,7 @@ class DialogoBusca(Adw.Dialog):
         return False
 
     # ---------- localização ----------
-    def _cancelar_localizacao(self):
+    def _cancelar_localizacao(self, *_):
         if self._localizando:
             self._localizando.cancel()
             self._localizando = None
