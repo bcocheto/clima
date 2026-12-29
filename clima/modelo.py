@@ -102,7 +102,7 @@ def faixa_uv(indice):
 
 
 def texto_uv(indice):
-    return INDISPONIVEL if indice is None else f"{int(indice + 0.5)} · {faixa_uv(indice)}"
+    return INDISPONIVEL if indice is None else f"{int(indice + 0.5)} {faixa_uv(indice)}"
 
 
 def texto_uv_agora(dados):

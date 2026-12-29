@@ -169,7 +169,7 @@ class Janela(Adw.ApplicationWindow):
         box.append(rotulo("Próximas 24 horas", ["clima-secao"]))
         box.append(rotulo(
             "Linha: temperatura · Barras: chance de chuva · Passe o mouse sobre uma hora",
-            ["clima-meta"], margin_start=4,
+            ["clima-meta"], margin_start=4, wrap=True,
         ))
         card = Gtk.Box(css_classes=["clima-card"])
         self.grafico = Grafico()
