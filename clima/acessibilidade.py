@@ -2,8 +2,9 @@
 
 As funções de texto são puras (testáveis sem display); só `nomear` e `anunciar` tocam em widget.
 """
-from gi.repository import Gtk
+from gi.repository import GLib, Gtk
 
+ESPERA_ANUNCIO_MS = 300  # do `map` da janela até o leitor de tela conhecê-la
 CHUVA_RELEVANTE = 30  # % de chance a partir da qual o resumo das horas cita o período
 
 
@@ -19,9 +20,53 @@ def nomear(widget, nome=None, descricao=None):
         widget.update_property([p for p, _ in pares], [v for _, v in pares])
 
 
+class _Fila:
+    """Anúncios de uma janela. Os feitos antes de o leitor de tela conhecê-la esperam aqui."""
+
+    def __init__(self, janela):
+        self.pronta = False
+        self.espera = {}  # widget -> texto; um novo substitui o anterior, que já não vale
+        if janela.get_mapped():
+            self._agendar(janela)
+        else:
+            janela.connect("map", self._agendar)
+
+    def _agendar(self, janela):
+        if not self.pronta:
+            GLib.timeout_add(ESPERA_ANUNCIO_MS, self._soltar, janela)
+
+    def _soltar(self, janela):
+        self.pronta = True
+        textos, self.espera = self.espera.values(), {}
+        for texto in textos:
+            _falar(janela, texto)
+        return False
+
+
+def _falar(janela, texto):
+    if janela.get_mapped():  # pode ter sido fechada nesse meio-tempo
+        janela.announce(texto, Gtk.AccessibleAnnouncementPriority.MEDIUM)
+
+
 def anunciar(widget, texto):
-    """Pede ao leitor de tela que fale `texto` (sem efeito se o widget não está na tela)."""
-    widget.announce(texto, Gtk.AccessibleAnnouncementPriority.MEDIUM)
+    """Pede ao leitor de tela que fale `texto`; None só cancela o que `widget` tinha na espera.
+
+    Quem anuncia é a janela: o GTK descarta em silêncio o anúncio de um widget que o leitor de tela
+    ainda não visitou, mesmo na tela. Sem efeito se o widget não está em uma janela.
+    """
+    janela = widget.get_root()
+    if janela is None:
+        return
+    fila = getattr(janela, "_fila_de_anuncios", None)
+    if fila is None:
+        fila = janela._fila_de_anuncios = _Fila(janela)
+    if fila.pronta:
+        if texto:
+            _falar(janela, texto)
+        return
+    fila.espera.pop(widget, None)
+    if texto:
+        fila.espera[widget] = texto
 
 
 # ---------- textos ----------
@@ -33,10 +78,10 @@ def frase_dia(dia, maxima, minima, chuva):
     return f"{dia}: máxima {maxima}, mínima {minima}, chuva {chuva}%"
 
 
-def frase_cidade(regiao, temperatura, condicao):
-    return f"{regiao}. Agora: {temperatura}, {condicao}" if regiao else (
-        f"Agora: {temperatura}, {condicao}"
-    )
+def frase_cidade(regiao, temperatura, condicao, quando="agora"):
+    """`quando`: "agora" ou o momento da medição, como em "ontem às 14:05"."""
+    tempo = f"{quando.capitalize()}: {temperatura}, {condicao}"
+    return f"{regiao}. {tempo}" if regiao else tempo
 
 
 def frase_hora(hora, condicao, temperatura, chuva):
