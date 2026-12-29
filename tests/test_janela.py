@@ -171,6 +171,48 @@ class TestIdade(unittest.TestCase):
         nomear.assert_called_once_with(linha, descricao="RS, Brasil")
 
 
+class TestVencimento(unittest.TestCase):
+    """Sem resultado de busca, a tela precisa deixar de dizer "agora" por conta própria."""
+
+    class Falsa:
+        _cancelar_vencimento = janela.Janela._cancelar_vencimento
+        _armar_vencimento = janela.Janela._armar_vencimento
+        _ao_vencer = janela.Janela._ao_vencer
+
+        def __init__(self, prazo):
+            self._vencimento = None
+            self.controlador = mock.Mock()
+            self.controlador.store.cidades = [CIDADE, OUTRA]
+            self.controlador.prazo_do_agora.return_value = prazo
+            self._atualizar_linha, self._redesenhar = mock.Mock(), mock.Mock()
+
+    def setUp(self):
+        remendo = mock.patch.object(janela, "GLib")
+        self.glib = remendo.start()
+        self.glib.timeout_add_seconds.side_effect = [11, 12]
+        self.addCleanup(remendo.stop)
+
+    def test_um_timer_so_e_nenhum_sem_previsao_que_valha(self):
+        falsa = self.Falsa(599.2)
+        falsa._armar_vencimento()
+        self.assertEqual(self.glib.timeout_add_seconds.call_args.args[0], 601)
+        falsa._armar_vencimento()
+        self.glib.source_remove.assert_called_once_with(11)
+        falsa.controlador.prazo_do_agora.return_value = None
+        falsa._armar_vencimento()
+        self.assertIsNone(falsa._vencimento)
+        self.assertEqual(self.glib.timeout_add_seconds.call_count, 2)
+
+    def test_ao_vencer_redesenha_tudo(self):
+        falsa = self.Falsa(10)
+        falsa._armar_vencimento()
+        falsa.controlador.prazo_do_agora.return_value = None
+        self.assertIs(self.glib.timeout_add_seconds.call_args.args[1](), False)
+        self.glib.source_remove.assert_not_called()  # o timer que disparou já saiu
+        self.assertEqual(falsa._atualizar_linha.call_args_list, [mock.call(CIDADE), mock.call(OUTRA)])
+        falsa._redesenhar.assert_called_once_with()
+
+
 class TestAbrirRadar(unittest.TestCase):
     def test_so_afirma_chuva_com_previsao_que_vale(self):
         casos = ((None, None), (previsao(True, chovendo=True), None), (previsao(), None),

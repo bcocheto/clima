@@ -399,6 +399,16 @@ class TestNovaTentativa(Base):
         self.glib.source_remove.assert_called_once_with(100)
 
 
+class TestPrazoDoAgora(Base):
+    def test_o_primeiro_a_vencer(self):
+        self.assertIsNone(self.c.prazo_do_agora())
+        self.trocar("time", mock.Mock(time=lambda: 10_000.0))
+        self.c.coletas = {"vencida": 6_000.0, "a": 7_000.0, "b": 9_000.0}
+        self.assertEqual(self.c.prazo_do_agora(), 600)
+        self.c.coletas = {"vencida": 6_000.0, "relógio atrasado": 20_000.0}
+        self.assertIsNone(self.c.prazo_do_agora())
+
+
 class TestOficiais(Base):
     def test_falha_nas_previsoes_libera_nova_tentativa(self):
         self.c._baixar_oficiais = mock.Mock(return_value={"inmet": False, "cptec": []})

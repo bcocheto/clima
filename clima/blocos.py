@@ -61,7 +61,7 @@ DETALHES = (
     ),
     (
         "Rajadas",
-        "Picos de vento na última hora, a 10 metros do solo.",
+        "Picos de vento na hora anterior à medição, a 10 metros do solo.",
         lambda d: modelo.texto_rajadas(d, cfg.fmt_vento),
     ),
     (
@@ -120,7 +120,8 @@ class Bloco(Gtk.Box):
         )
         self._titulo, self._dica = titulo, dica
         self._quando = "agora"
-        self.append(rotulo(titulo, ["clima-meta"], accessible_role=_MUDO))
+        self._cabecalho = rotulo(titulo, ["clima-meta"], accessible_role=_MUDO)
+        self.append(self._cabecalho)
         self._valor = rotulo(classes=["clima-valor"], accessible_role=_MUDO)
         self.append(self._valor)
 
@@ -129,8 +130,10 @@ class Bloco(Gtk.Box):
         self._nomear()
 
     def datar(self, quando):
-        """O título na tela não muda; a data da medição aparece no topo dos detalhes."""
+        """Na tela, o título só perde o "agora": a data da medição aparece no topo dos detalhes."""
         self._quando = quando
+        antigo = self._titulo.replace(" agora", "")
+        self._cabecalho.set_label(self._titulo if quando == "agora" else antigo)
         self._nomear()
 
     def _nomear(self):

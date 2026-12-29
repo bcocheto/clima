@@ -174,6 +174,11 @@ class Controlador(GObject.Object):
         """True se já passou o intervalo de atualização (ou se não há previsão)."""
         return self._idade(chave(cidade)) >= cfg.get("intervalo_min") * 60
 
+    def prazo_do_agora(self):
+        """Segundos até a próxima previsão deixar de valer como "agora"; None se nenhuma vale."""
+        prazos = [atualidade.IDADE_MAX_AGORA_S - self._idade(k) for k in self.coletas]
+        return min((p for p in prazos if p >= 0), default=None)
+
     def _baixar(self, cidade, oficiais):
         return observacao.previsao_refinada(
             cidade["lat"], cidade["lon"], cidade if oficiais else None

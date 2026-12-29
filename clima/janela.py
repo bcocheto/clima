@@ -1,6 +1,7 @@
+import math
 import time
 
-from gi.repository import Adw, Gio, GObject, Gtk
+from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
 from . import APP_ID, __version__, alertas, modelo
 from .acessibilidade import anunciar, frase_cidade, nomear
@@ -42,6 +43,7 @@ class Janela(Adw.ApplicationWindow):
         self._linhas = {}  # chave da cidade -> (ícone, temperatura, linha) na barra lateral
         self._estado_anunciado = None  # (estado, chave da cidade) já dito ao leitor de tela
         self._pedido_manual = False  # quem pediu para atualizar espera ouvir o resultado
+        self._vencimento = None  # timer de quando uma previsão deixa de valer como "agora"
         self._sinais = [
             controlador.connect("previsao", self._ao_concluir),
             controlador.connect("falha", self._ao_concluir),
@@ -61,6 +63,7 @@ class Janela(Adw.ApplicationWindow):
 
         self._montar()
         self._popular_cidades(0)
+        self._armar_vencimento()
         self.connect("notify::is-active", fraco(self._ao_voltar))
 
     def _ao_fechar(self, *_):
@@ -68,6 +71,7 @@ class Janela(Adw.ApplicationWindow):
             self.controlador.disconnect(s)
         self._sinais = []
         self.controlador.cidade = None
+        self._cancelar_vencimento()
         self._dialogos.clear()
         self.mini_radar.parar()
 
@@ -376,6 +380,28 @@ class Janela(Adw.ApplicationWindow):
         ):
             self._carregar()
 
+    def _cancelar_vencimento(self):
+        if self._vencimento is not None:
+            GLib.source_remove(self._vencimento)
+            self._vencimento = None
+
+    def _armar_vencimento(self):
+        """Sem rede pode não haver resultado de busca nenhum na hora em que o "agora" vence."""
+        self._cancelar_vencimento()
+        prazo = self.controlador.prazo_do_agora()
+        if prazo is not None:
+            self._vencimento = GLib.timeout_add_seconds(
+                math.ceil(prazo) + 1, fraco(self._ao_vencer)
+            )
+
+    def _ao_vencer(self):
+        self._vencimento = None
+        for c in self.controlador.store.cidades:
+            self._atualizar_linha(c)
+        self._redesenhar()
+        self._armar_vencimento()
+        return False
+
     def _redesenhar(self, concluida=False):
         """Escolhe o que mostrar pelo estado do controlador: previsão, espera, erro ou nada.
 
@@ -579,6 +605,7 @@ class Janela(Adw.ApplicationWindow):
         if self.controlador.selecionada(cidade):
             self._redesenhar(concluida=True)
             self._pedido_manual = False
+        self._armar_vencimento()
 
     def _ao_receber_oficiais(self, _controlador, cidade):
         if self.controlador.selecionada(cidade):
