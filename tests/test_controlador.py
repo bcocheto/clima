@@ -48,6 +48,25 @@ class Base(unittest.TestCase):
         self.addCleanup(p.stop)
 
 
+class TestTimer(Base):
+    def test_rearmar_troca_o_timer_pelo_novo_intervalo(self):
+        glib = mock.Mock()
+        glib.timeout_add_seconds.side_effect = [11, 12]
+        self.trocar("GLib", glib)
+        self.c._armar_timer()
+        glib.source_remove.assert_not_called()
+        self.valores["intervalo_min"] = 30
+        self.c._armar_timer()
+        glib.source_remove.assert_called_once_with(11)
+        self.assertEqual([c.args for c in glib.timeout_add_seconds.call_args_list],
+                         [(600, self.c._tick), (1800, self.c._tick)])
+
+    def test_tick_busca_e_continua(self):
+        self.c.buscar_todas = mock.Mock()
+        self.assertIs(self.c._tick(), True)
+        self.c.buscar_todas.assert_called_once_with()
+
+
 class TestPrevisao(Base):
     def setUp(self):
         super().setUp()

@@ -1,5 +1,5 @@
-"""Peças da tela de previsão. Todo bloco de dado passa por `Bloco`; para um dado novo, basta
-uma linha em `DETALHES`."""
+"""Peças da tela de previsão. Os blocos de detalhe passam todos por `Bloco` (para um dado novo,
+basta uma linha em `DETALHES`); os cartões dos próximos dias, por `bloco_dia`."""
 from gi.repository import Gtk
 
 from . import modelo
