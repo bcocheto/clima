@@ -1,6 +1,9 @@
+import time
+
 from gi.repository import Adw, Gio, GObject, Gtk
 
 from . import APP_ID, __version__, alertas, modelo
+from .atualidade import texto_falha, texto_quando
 from .blocos import GradeDetalhes, bloco_dia, rotulo
 from .busca import DialogoBusca
 from .codigos import ambiente, descrever
@@ -12,6 +15,13 @@ from .radar import DialogoRadar, MiniRadar
 from .store import chave
 
 
+def _marcar(widget, classe, ligada):
+    if ligada:
+        widget.add_css_class(classe)
+    else:
+        widget.remove_css_class(classe)
+
+
 class Janela(Adw.ApplicationWindow):
     def __init__(self, app, controlador):
         super().__init__(
@@ -19,9 +29,11 @@ class Janela(Adw.ApplicationWindow):
         )
         self.controlador = controlador
         self._ambiente = None
+        self._prefs = None
         self._linhas = {}  # chave da cidade -> (ícone, temperatura) na barra lateral
         self._sinais = [
             controlador.connect("previsao", self._ao_receber),
+            controlador.connect("falha", self._ao_falhar),
             controlador.connect("oficiais", self._ao_receber_oficiais),
         ]
         # `close-request` não serve: com um diálogo aberto, fecha só o diálogo e a janela continua;
@@ -29,7 +41,7 @@ class Janela(Adw.ApplicationWindow):
         self.connect("unrealize", self._ao_fechar)
 
         acao = Gio.SimpleAction.new("preferencias", None)
-        acao.connect("activate", lambda *_: Preferencias(self._ao_mudar_config).present(self))
+        acao.connect("activate", self._abrir_preferencias)
         self.add_action(acao)
         sobre = Gio.SimpleAction.new("sobre", None)
         sobre.connect("activate", lambda *_: self._mostrar_sobre())
@@ -38,6 +50,7 @@ class Janela(Adw.ApplicationWindow):
 
         self._montar()
         self._popular_cidades(0)
+        self.connect("notify::is-active", self._ao_voltar)
 
     def _ao_fechar(self, *_):
         for s in self._sinais:
@@ -94,6 +107,12 @@ class Janela(Adw.ApplicationWindow):
         radar.connect("clicked", self._abrir_radar)
         head.pack_end(radar)
         tv.add_top_bar(head)
+        self.faixa = Adw.Banner(button_label="Tentar de novo")
+        self.faixa.connect("button-clicked", lambda *_: self._carregar(forcar=True))
+        tv.add_top_bar(self.faixa)
+        self.faixa.bind_property(  # a margem do topo só reserva espaço para a barra de título
+            "revealed", tv, "extend-content-to-top-edge", GObject.BindingFlags.INVERT_BOOLEAN
+        )
 
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
         self.stack.add_named(
@@ -111,6 +130,12 @@ class Janela(Adw.ApplicationWindow):
             ),
             "carregando",
         )
+        tentar = Gtk.Button(
+            label="Tentar de novo", halign=Gtk.Align.CENTER, css_classes=["pill", "suggested-action"]
+        )
+        tentar.connect("clicked", lambda *_: self._carregar(forcar=True))
+        self.pagina_erro = Adw.StatusPage(icon_name="network-error-symbolic", child=tentar)
+        self.stack.add_named(self.pagina_erro, "erro")
         self.stack.add_named(self._montar_dados(), "dados")
         tv.set_content(self.stack)
         self.split.set_content(tv)
@@ -126,6 +151,8 @@ class Janela(Adw.ApplicationWindow):
         self.lbl_regiao = rotulo(classes=["clima-meta"])
         box.append(self.lbl_cidade)
         box.append(self.lbl_regiao)
+        self.lbl_coleta = rotulo(classes=["clima-meta"])
+        box.append(self.lbl_coleta)
 
         hero = Gtk.Box(spacing=20, margin_top=6, margin_bottom=6)
         self.img_atual = Gtk.Image(pixel_size=112)
@@ -162,6 +189,8 @@ class Janela(Adw.ApplicationWindow):
         box.append(self.aviso)
 
         # detalhes em tiles
+        self.lbl_medicao = rotulo(classes=["clima-secao"], visible=False)
+        box.append(self.lbl_medicao)
         self.detalhes = GradeDetalhes()
         box.append(self.detalhes)
 
@@ -224,19 +253,30 @@ class Janela(Adw.ApplicationWindow):
             self.lista.select_row(self.lista.get_row_at_index(n))
         else:
             self.controlador.cidade = None
-            self.stack.set_visible_child_name("vazio")
+            self._redesenhar()
 
     def _atualizar_linha(self, cidade):
         k = chave(cidade)
-        if k not in self._linhas or k not in self.controlador.dados:
+        p = self.controlador.previsao_de(cidade)
+        if k not in self._linhas or p is None:
             return
-        icone, temp, row = self._linhas[k]
-        atual = self.controlador.dados[k]["current"]
+        try:
+            self._preencher_linha(cidade, p)
+        except Exception:
+            if not self.controlador.descartar_do_disco(cidade):
+                raise
+
+    def _preencher_linha(self, cidade, p):
+        icone, temp, row = self._linhas[chave(cidade)]
+        atual = p.dados["current"]
         desc, nome_icone = descrever(atual["weather_code"], bool(atual.get("is_day", 1)))
         icone.set_from_icon_name(nome_icone)
         icone.set_visible(True)
         temp.set_label(cfg.fmt_temp(atual["temperature_2m"]))
-        row.set_tooltip_text(f'{desc} agora em {cidade["nome"]}')
+        for w in (icone, temp):
+            _marcar(w, "clima-antigo", p.antiga)
+        quando = texto_quando(p.coletado, time.time()) if p.antiga else "agora"
+        row.set_tooltip_text(f'{desc} {quando} em {cidade["nome"]}')
 
     def _abrir_radar(self, *_):
         if self.controlador.cidade:
@@ -246,11 +286,10 @@ class Janela(Adw.ApplicationWindow):
         DialogoBusca(self._adicionar).present(self)
 
     def _adicionar(self, cidade):
-        self._popular_cidades(self.controlador.store.adicionar(cidade))
-        self.controlador.buscar_todas()
+        self._popular_cidades(self.controlador.store.adicionar(cidade))  # selecionar já busca
 
     def _remover(self, cidade):
-        self.controlador.store.remover(cidade)
+        self.controlador.remover(cidade)
         self._popular_cidades(0)
 
     def _ao_selecionar(self, _lista, row):
@@ -261,28 +300,52 @@ class Janela(Adw.ApplicationWindow):
 
     # ---------- dados ----------
     def _carregar(self, forcar=False):
+        """Mostra o que já se sabe da cidade selecionada e busca de novo se for preciso."""
         cidade = self.controlador.cidade
         if cidade is None:
             return
-        k = chave(cidade)
         self.controlador.buscar_oficiais(cidade, previsoes=True, forcar=forcar)
-        if k in self.controlador.dados and not forcar:
-            self._mostrar(cidade, self.controlador.dados[k])
-            return
-        if k not in self.controlador.dados:
+        if forcar or self.controlador.vencida(cidade):
+            self.controlador.buscar(cidade, forcar=forcar)
+        self._redesenhar()
+
+    def _ao_voltar(self, *_):
+        """A janela voltou ao foco: depois de uma suspensão, o timer ainda pode demorar a vencer."""
+        if self.is_active() and self.controlador.cidade and self.controlador.vencida(
+            self.controlador.cidade
+        ):
+            self._carregar()
+
+    def _redesenhar(self):
+        """Escolhe o que mostrar pelo estado do controlador: previsão, espera, erro ou nada."""
+        cidade = self.controlador.cidade
+        falha = self.controlador.falhas.get(chave(cidade)) if cidade is not None else None
+        if cidade is not None:
+            p = self.controlador.previsao_de(cidade)
+            if p is not None and self._mostrar_previsao(cidade, p, falha):
+                return
+        self.faixa.set_revealed(False)
+        if cidade is None:
+            self.stack.set_visible_child_name("vazio")
+        elif falha is None:
             self.stack.set_visible_child_name("carregando")
+        else:
+            self.pagina_erro.set_title(texto_falha(falha))
+            self.pagina_erro.set_description(
+                f'Não foi possível buscar a previsão de {cidade["nome"]}.'
+            )
+            self.stack.set_visible_child_name("erro")
 
-        def ok(d):
-            self._atualizar_linha(cidade)
-            if self.controlador.cidade is cidade:
-                self._mostrar(cidade, d)
-
-        def erro(e):
-            self.toasts.add_toast(Adw.Toast(title=f"Falha ao buscar previsão: {e}"))
-            if self.controlador.cidade is cidade and k in self.controlador.dados:
-                self._mostrar(cidade, self.controlador.dados[k])
-
-        self.controlador.buscar(cidade, ok, erro)
+    def _mostrar_previsao(self, cidade, p, falha):
+        """False se era uma previsão gravada em disco que esta versão não sabe mostrar."""
+        try:
+            self._mostrar(cidade, p.dados)
+        except Exception:
+            if self.controlador.descartar_do_disco(cidade):
+                return False
+            raise
+        self._mostrar_idade(p, falha)
+        return True
 
     def _mostrar(self, cidade, d):
         atual = d["current"]
@@ -335,6 +398,26 @@ class Janela(Adw.ApplicationWindow):
         self.stack.set_visible_child_name("dados")
         self._mostrar_oficiais()
 
+    def _mostrar_idade(self, p, falha):
+        """Diz de quando é a previsão; antiga, ela deixa de ser apresentada como o tempo de agora."""
+        quando = texto_quando(p.coletado, time.time())
+        atualizando = p.antiga and falha is None
+        self.lbl_coleta.set_label(f"Atualizado {quando}" + (" · atualizando…" if atualizando else ""))
+        self.faixa.set_title(
+            f"{texto_falha(falha)}. Mostrando a previsão atualizada {quando}." if falha else ""
+        )
+        self.faixa.set_revealed(falha is not None)
+
+        for w in (self.img_atual, self.lbl_temp):
+            _marcar(w, "clima-antigo", p.antiga)
+        self.lbl_medicao.set_visible(p.antiga)
+        if p.antiga:
+            self.lbl_desc.set_label(f"{self.lbl_desc.get_label()}, {quando}")
+            self.lbl_medicao.set_label(f"Condições medidas {quando}")
+            self.aviso_texto.set_label("Sem dados recentes para dizer se vai chover nas próximas horas")
+            self.aviso_icone.set_from_icon_name("dialog-question-symbolic")
+            self.aviso.remove_css_class("chuva")
+
     # ---------- sobre ----------
     def _mostrar_sobre(self):
         d = Adw.AboutDialog(
@@ -363,19 +446,27 @@ class Janela(Adw.ApplicationWindow):
         d.present(self)
 
     # ---------- preferências ----------
+    def _abrir_preferencias(self, *_):
+        self._prefs = Preferencias(self._ao_mudar_config)
+        self._prefs.connect("closed", lambda *_: setattr(self, "_prefs", None))
+        self._prefs.present(self)
+
     def _ao_mudar_config(self):
         for c in self.controlador.store.cidades:
             self._atualizar_linha(c)
-        cidade, dados = self.controlador.cidade, self.controlador.dados
-        if cidade is not None and chave(cidade) in dados:
-            self._mostrar(cidade, dados[chave(cidade)])
+        self._redesenhar()
         self.controlador.ao_mudar_config()
 
     # ---------- sinais do controlador ----------
-    def _ao_receber(self, _controlador, cidade, d):
+    def _ao_receber(self, _controlador, cidade, _dados):
         self._atualizar_linha(cidade)
         if self.controlador.selecionada(cidade):
-            self._mostrar(self.controlador.cidade, d)
+            self._redesenhar()
+
+    def _ao_falhar(self, _controlador, cidade):
+        self._atualizar_linha(cidade)  # a previsão que estava lá pode ter ficado antiga
+        if self.controlador.selecionada(cidade):
+            self._redesenhar()
 
     def _ao_receber_oficiais(self, _controlador, cidade):
         if self.controlador.selecionada(cidade):
@@ -384,8 +475,8 @@ class Janela(Adw.ApplicationWindow):
     def _mostrar_oficiais(self):
         cidade = self.controlador.cidade
         ativas = cidade is not None and self.controlador.fontes_ativas(cidade)
-        k = chave(cidade) if cidade is not None else None
-        d = self.controlador.dados.get(k)
-        oficiais = self.controlador.oficiais.get(k, {})
+        p = self.controlador.previsao_de(cidade) if cidade is not None else None
+        d = p.dados if p else None
+        oficiais = self.controlador.oficiais.get(chave(cidade), {}) if cidade is not None else {}
         self.secao_avisos.mostrar(ativas, oficiais.get("avisos"))
         self.secao_fontes.mostrar(ativas and d is not None, d, oficiais)

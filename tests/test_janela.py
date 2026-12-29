@@ -15,7 +15,7 @@ class TestMudarConfig(unittest.TestCase):
             valores["fontes_br"] = False
             controlador.Controlador.ao_mudar_config(falso)
             controlador.Controlador.ao_mudar_config(falso)
-            falso.buscar_todas.assert_called_once_with()
+            falso.buscar_todas.assert_called_once_with(forcar=True)
 
     def test_janela_repassa_a_mudanca_ao_controlador(self):
         falsa = mock.Mock()

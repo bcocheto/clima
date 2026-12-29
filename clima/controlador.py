@@ -1,4 +1,4 @@
-"""Atualização dos dados: cache, timer, buscas em thread e notificações.
+"""Atualização dos dados: cache (memória e disco), timer, buscas em thread e notificações.
 
 Não conhece a interface (só GLib, GObject e Gio): pertence ao `App`, e a janela assina os sinais.
 """
@@ -7,35 +7,58 @@ import time
 
 from gi.repository import Gio, GLib, GObject
 
-from . import alertas, fontes, observacao
+from . import alertas, atualidade, fontes, observacao
+from .cache import Cache
 from .config import cfg
 from .store import Store, chave
-from .tarefas import em_thread, main_thread
+from .tarefas import main_thread
+
+RECENTE_S = 60  # não repete a busca de uma cidade que acabou de ser atualizada
+EPISODIO_S = 3 * 3600  # chuva avisada e não vista há mais que isso é outro episódio
+AVISO_ESQUECER_S = 30 * 86400  # avisos do INMET duram dias; depois disso o id sai do disco
 
 
 class Controlador(GObject.Object):
     __gsignals__ = {
-        # (cidade, dados): chegou uma previsão da atualização periódica
+        # (cidade, dados): chegou uma previsão nova
         "previsao": (GObject.SignalFlags.RUN_FIRST, None, (object, object)),
+        # (cidade): a busca da previsão falhou; o erro fica em `falhas`
+        "falha": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
         # (cidade): mudaram os avisos ou as previsões oficiais dela
         "oficiais": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
     }
 
-    def __init__(self, notificar, store=None):
+    def __init__(self, notificar, store=None, cache=None):
         """`notificar(id, Gio.Notification)`: normalmente `Gio.Application.send_notification`."""
         super().__init__()
         self._notificar = notificar
         self.store = store or Store()
+        self._cache = cache or Cache()
         self.cidade = None  # a que está na tela; None = nenhuma (ou sem janela)
-        self.dados = {}  # cache por chave da cidade
+        self.dados = {}  # chave da cidade -> última previsão, como veio
+        self.coletas = {}  # chave -> quando ela foi coletada
+        self.falhas = {}  # chave -> erro da última busca (some quando uma busca dá certo)
         self.oficiais = {}  # chave da cidade -> {"avisos", "inmet", "cptec"} (None/ausente = carregando, False = falhou)
-        self._avisados = set()  # chaves das cidades com o alerta de chuva já enviado
-        self._avisos_vistos = {}  # chave -> ids de avisos já conhecidos
+        self._do_disco = set()  # chaves cuja previsão ainda é a que estava gravada
+        # chave -> última vez que a chuva já avisada foi vista; chave -> {id do aviso: quando surgiu}
+        self._avisados, self._avisos_vistos = self._cache.ler_alertas()
+        self._lock_buscas = threading.Lock()  # separado: `_lock` fica preso durante um download
+        self._em_curso = {}  # chave -> se a busca em andamento usa as fontes oficiais
         self._oficiais_t = {}  # quando as previsões oficiais foram pedidas
         self._avisos_cache = (0, [])
         self._lock = threading.Lock()
         self._timer = None
         self._fontes_br = cfg.get("fontes_br")  # para notar quando a preferência muda
+        self._carregar_do_disco()
+
+    def _carregar_do_disco(self):
+        chaves = [chave(c) for c in self.store.cidades]
+        self._cache.manter_so(chaves)
+        for k in chaves:
+            guardada = self._cache.ler_previsao(k)
+            if guardada:
+                self.dados[k], self.coletas[k] = guardada
+                self._do_disco.add(k)
 
     # ---------- timer ----------
     def iniciar(self):
@@ -58,38 +81,104 @@ class Controlador(GObject.Object):
             self.buscar_oficiais(self.cidade)
         if cfg.get("fontes_br") != self._fontes_br:  # a estação do INMET entra ou sai do "agora"
             self._fontes_br = cfg.get("fontes_br")
-            self.buscar_todas()
+            self.buscar_todas(forcar=True)
+
+    # ---------- cidades ----------
+    def remover(self, cidade):
+        """Tira a cidade da lista e apaga o que foi guardado dela, na memória e no disco."""
+        self.store.remover(cidade)
+        k = chave(cidade)
+        self._esquecer_previsao(k)
+        for d in (self.falhas, self.oficiais, self._oficiais_t):
+            d.pop(k, None)
+        if [d.pop(k, None) for d in (self._avisados, self._avisos_vistos)] != [None, None]:
+            self._gravar_alertas()
 
     # ---------- previsão ----------
     def _guardar(self, cidade, d):
-        """Único ponto em que uma previsão entra no cache."""
-        self.dados[chave(cidade)] = d
+        """Único ponto em que uma previsão da rede entra no cache."""
+        k = chave(cidade)
+        self.dados[k], self.coletas[k] = d, time.time()
+        self._do_disco.discard(k)
+        self._cache.gravar_previsao(k, d, self.coletas[k])
 
-    def _baixar(self, cidade):
-        oficial = cidade if self.fontes_ativas(cidade) else None
-        return observacao.previsao_refinada(cidade["lat"], cidade["lon"], oficial)
+    def _esquecer_previsao(self, k):
+        self.dados.pop(k, None)
+        self.coletas.pop(k, None)
+        self._do_disco.discard(k)
+        self._cache.apagar_previsao(k)
 
-    def buscar(self, cidade, ok, erro):
-        """Busca pedida pela tela: responde em `ok(dados)` ou `erro(exceção)` e não notifica."""
-        def recebido(d):
-            self._guardar(cidade, d)
-            ok(d)
+    def previsao_de(self, cidade):
+        """`atualidade.Previsao` da cidade vista de agora, ou None se não há nada que sirva."""
+        k = chave(cidade)
+        if k not in self.dados:
+            return None
+        try:
+            return atualidade.ler(self.dados[k], self.coletas[k], time.time())
+        except Exception:
+            if self.descartar_do_disco(cidade):
+                return None
+            raise
 
-        em_thread(lambda: self._baixar(cidade), recebido, erro)
+    def descartar_do_disco(self, cidade):
+        """Joga fora uma previsão gravada que a tela não soube mostrar (outra versão do app, por
+        exemplo) e busca outra. Devolve False se ela veio da rede: aí o erro é do app."""
+        k = chave(cidade)
+        if k not in self._do_disco:
+            return False
+        self._esquecer_previsao(k)
+        self.buscar(cidade)
+        return True
 
-    def buscar_todas(self):
-        """Atualização em segundo plano: falhas são ignoradas e a chuva próxima gera notificação."""
-        cidades = list(self.store.cidades)
+    def _idade(self, k):
+        """Segundos desde a coleta; infinito sem coleta ou com o relógio atrasado depois dela."""
+        idade = time.time() - self.coletas.get(k, float("-inf"))
+        return idade if idade >= 0 else float("inf")
 
+    def vencida(self, cidade):
+        """True se já passou o intervalo de atualização (ou se não há previsão)."""
+        return self._idade(chave(cidade)) >= cfg.get("intervalo_min") * 60
+
+    def _baixar(self, cidade, oficiais):
+        return observacao.previsao_refinada(
+            cidade["lat"], cidade["lon"], cidade if oficiais else None
+        )
+
+    def _reservar(self, cidade, forcar):
+        """False se a cidade já está sendo buscada ou, sem `forcar`, acabou de ser."""
+        k = chave(cidade)
+        with self._lock_buscas:
+            if k in self._em_curso or (not forcar and self._idade(k) < RECENTE_S):
+                return False
+            self._em_curso[k] = self.fontes_ativas(cidade)
+            return True
+
+    def _liberar(self, cidade):
+        with self._lock_buscas:
+            return self._em_curso.pop(chave(cidade), None)
+
+    def _buscar(self, cidades, forcar):
+        """Uma thread para a lista; o resultado de cada cidade sai em `previsao` ou `falha`."""
         def trabalho():
             for c in cidades:
-                try:
-                    d = self._baixar(c)
-                except Exception:
+                if not self._reservar(c, forcar):
                     continue
-                main_thread(self._ao_receber, c, d)
+                try:
+                    d = self._baixar(c, self._em_curso[chave(c)])
+                except Exception as e:
+                    main_thread(self._ao_falhar, c, e)
+                else:
+                    main_thread(self._ao_receber, c, d)
 
         threading.Thread(target=trabalho, daemon=True).start()
+
+    def buscar(self, cidade, forcar=False):
+        """Busca pedida pela tela: some com a falha anterior enquanto tenta de novo."""
+        self.falhas.pop(chave(cidade), None)
+        self._buscar([cidade], forcar)
+
+    def buscar_todas(self, forcar=False):
+        self._buscar(list(self.store.cidades), forcar)
 
     def _acompanhada(self, cidade):
         """False se a cidade foi removida enquanto a busca corria."""
@@ -99,29 +188,44 @@ class Controlador(GObject.Object):
     def selecionada(self, cidade):
         return self.cidade is not None and chave(self.cidade) == chave(cidade)
 
+    def _ao_falhar(self, cidade, erro):
+        self._liberar(cidade)
+        if self._acompanhada(cidade):
+            self.falhas[chave(cidade)] = erro
+            self.emit("falha", cidade)
+
     def _ao_receber(self, cidade, d):
+        usou_oficiais = self._liberar(cidade)
         if not self._acompanhada(cidade):
             return
         self._guardar(cidade, d)
+        self.falhas.pop(chave(cidade), None)
         self.emit("previsao", cidade, d)
         self._avisar_chuva(cidade, d)
         self.buscar_oficiais(cidade, previsoes=self.selecionada(cidade))
+        if usou_oficiais is not None and usou_oficiais != self.fontes_ativas(cidade):
+            self._buscar([cidade], forcar=True)  # a preferência mudou durante a busca
 
     def _avisar_chuva(self, cidade, d):
-        k = chave(cidade)
-        minutos, avisado = alertas.decidir_chuva(
-            d, k in self._avisados, cfg.get("alertas"), cfg.get("antecedencia_min")
-        )
+        if not cfg.get("alertas"):
+            return
+        k, agora = chave(cidade), time.time()
+        ja_avisado = abs(agora - self._avisados.get(k, float("-inf"))) < EPISODIO_S
+        minutos, avisado = alertas.decidir_chuva(d, ja_avisado, True, cfg.get("antecedencia_min"))
         if avisado:
-            self._avisados.add(k)
-        else:
-            self._avisados.discard(k)
+            self._avisados[k] = agora
+            self._gravar_alertas()
+        elif self._avisados.pop(k, None) is not None:
+            self._gravar_alertas()
         if minutos is None:
             return
         n = Gio.Notification.new(f"Chuva em {cidade['nome']}")
         n.set_body(alertas.texto_chuva(minutos, cfg.texto_janela()) + ".")
         n.set_icon(Gio.ThemedIcon.new("weather-showers-symbolic"))
         self._notificar(f"chuva-{k}", n)
+
+    def _gravar_alertas(self):
+        self._cache.gravar_alertas(self._avisados, self._avisos_vistos)
 
     # ---------- fontes oficiais (Brasil) ----------
     def fontes_ativas(self, cidade):
@@ -188,16 +292,30 @@ class Controlador(GObject.Object):
         for campo in ("avisos", "inmet", "cptec"):
             if campo in res:
                 of[campo] = res[campo]
+        if res.get("inmet") is False or res.get("cptec") is False:
+            self._oficiais_t.pop(k, None)  # tenta de novo na próxima atualização, não em 30 min
 
         avisos = res.get("avisos")
         if isinstance(avisos, list):
-            novos, self._avisos_vistos[k] = alertas.decidir_avisos(
-                avisos, self._avisos_vistos.get(k), cfg.get("alertas")
-            )
+            novos = self._registrar_avisos(k, avisos)
             for a in novos:
                 self._notificar_aviso(cidade, a)
 
         self.emit("oficiais", cidade)
+
+    def _registrar_avisos(self, k, avisos):
+        """Anota os avisos conhecidos da cidade e devolve os que devem gerar notificação."""
+        vistos, agora = self._avisos_vistos.get(k), time.time()
+        novos, ids = alertas.decidir_avisos(
+            avisos, None if vistos is None else set(vistos), cfg.get("alertas")
+        )
+        ativos = {a["id"] for a in avisos}
+        atual = {i: (vistos or {}).get(i, agora) for i in ids}
+        atual = {i: t for i, t in atual.items() if i in ativos or agora - t < AVISO_ESQUECER_S}
+        if atual != vistos:
+            self._avisos_vistos[k] = atual
+            self._gravar_alertas()
+        return novos
 
     def _notificar_aviso(self, cidade, aviso):
         n = Gio.Notification.new(f"Aviso do INMET em {cidade['nome']}")
