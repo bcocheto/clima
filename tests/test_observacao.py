@@ -1,3 +1,4 @@
+import threading
 import time
 import unittest
 from unittest import mock
@@ -165,6 +166,44 @@ class TestMetar(unittest.TestCase):
         lista = [{"icaoId": "A", "lat": -27.4, "lon": -53.2, "obsTime": 1, "temp": 20,
                   "rawOb": "METAR A 1Z 27007KT 9999 VCSH FEW040 20/10 Q1016"}]
         self.assertFalse(o.escolher_metar(lista, -27.36, -53.18, 2)["chuva"])
+
+
+class TestArEmParalelo(unittest.TestCase):
+    HORAS = {"time": ["2026-12-29T12:00"]}
+
+    def setUp(self):
+        o.api._ar.clear()
+        self.addCleanup(o.api._ar.clear)
+        self.liberar, self.respondeu = threading.Event(), threading.Event()
+        self.addCleanup(self.liberar.set)
+        self.previsao_pedida = threading.Event()
+
+    def buscar(self, ar, previsao=None):
+        def get(url, params=None, timeout=20):
+            if url == o.api.AR_URL:
+                return ar()
+            self.previsao_pedida.set()
+            return {"current": {}}
+
+        with mock.patch.object(o.api, "_get", side_effect=get) as pedidos, \
+                mock.patch.object(o, "refinar", side_effect=lambda d, *_: d), \
+                mock.patch.object(o, "ESPERA_AR_S", 0.05):
+            d = o.previsao_refinada(1.0, 2.0)
+        self.assertEqual(pedidos.call_count, 2)
+        return d
+
+    def test_ar_travado_nao_segura_a_previsao(self):
+        def travado():
+            self.liberar.wait(5)
+            self.respondeu.set()
+            return {"hourly": self.HORAS}
+
+        self.assertIsNone(self.buscar(travado)["ar"])
+        self.assertFalse(self.respondeu.is_set())
+        self.assertTrue(self.previsao_pedida.is_set())
+
+    def test_ar_entra_na_previsao(self):
+        self.assertEqual(self.buscar(lambda: {"hourly": self.HORAS})["ar"], self.HORAS)
 
 
 class TestModelos(unittest.TestCase):

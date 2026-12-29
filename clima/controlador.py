@@ -98,6 +98,9 @@ class Controlador(GObject.Object):
     def _guardar(self, cidade, d):
         """Único ponto em que uma previsão da rede entra no cache."""
         k = chave(cidade)
+        ar = self.dados.get(k, {}).get("ar")
+        if d.get("ar") is None and ar:  # falha passageira não apaga a série que já se tinha
+            d["ar"] = ar
         self.dados[k], self.coletas[k] = d, time.time()
         self._do_disco.discard(k)
         self._cache.gravar_previsao(k, d, self.coletas[k])

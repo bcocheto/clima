@@ -96,6 +96,13 @@ class TestPrevisao(Base):
         self.assertEqual(self.notificar.call_args.args[0], f"chuva-{chave(self.sp)}")
         self.c.buscar_oficiais.assert_called_with(self.sp, previsoes=True)
 
+    def test_falha_do_ar_nao_apaga_o_valor_que_havia(self):
+        ar = {"time": ["2026-12-29T12:00"], "pm2_5": [1.0], "pm10": [2.0]}
+        self.c._ao_receber(self.sp, {**previsao(), "ar": ar})
+        self.c._ao_receber(self.sp, {**previsao(), "ar": None})
+        self.assertEqual(self.c.dados[chave(self.sp)]["ar"], ar)
+        self.assertEqual(self.cache.ler_previsao(chave(self.sp))[0]["ar"], ar)
+
     def test_previsoes_oficiais_so_para_a_cidade_na_tela(self):
         self.c._ao_receber(self.sp, previsao())
         self.c.buscar_oficiais.assert_called_once_with(self.sp, previsoes=False)
