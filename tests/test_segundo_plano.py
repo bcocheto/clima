@@ -33,6 +33,20 @@ class TestAutostart(unittest.TestCase):
         self.assertIs(segundo_plano.gravar_autostart(False), False)
         self.assertIn("X-Flatpak", self.arquivo.read_text())
 
+    def test_ligar_nao_sobrescreve_o_arquivo_de_outra_instalacao(self):
+        self.assertFalse(segundo_plano.autostart_de_outra_instalacao())
+        self.arquivo.parent.mkdir()
+        flatpak = "[Desktop Entry]\nX-Flatpak=io.github.bcocheto.Clima\n"
+        self.arquivo.write_text(flatpak)
+        self.assertIs(segundo_plano.gravar_autostart(True), False)
+        self.assertEqual(self.arquivo.read_text(), flatpak)
+        self.assertTrue(segundo_plano.autostart_de_outra_instalacao())
+
+    def test_ligar_regrava_o_proprio_arquivo(self):
+        self.assertTrue(segundo_plano.gravar_autostart(True))
+        self.assertTrue(segundo_plano.gravar_autostart(True))
+        self.assertFalse(segundo_plano.autostart_de_outra_instalacao())
+
     def test_sem_permissao_de_escrita(self):
         with mock.patch.object(Path, "write_text", side_effect=PermissionError):
             self.assertIs(segundo_plano.gravar_autostart(True), False)
