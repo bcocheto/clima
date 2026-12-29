@@ -13,8 +13,13 @@ from gi.repository import Adw, Gdk, Graphene, Gsk, Gtk, Pango  # noqa: E402
 from .acessibilidade import anunciar, frase_hora, nomear, resumo_horas  # noqa: E402
 from .codigos import descrever  # noqa: E402
 from .config import cfg  # noqa: E402
+from .modelo import INDISPONIVEL  # noqa: E402
 
 PX, TOPO, BASE = 24, 30, 26
+
+
+def _texto_temp(t):
+    return INDISPONIVEL if t is None else cfg.fmt_temp(t)
 
 
 class Grafico(Gtk.Widget):
@@ -64,7 +69,7 @@ class Grafico(Gtk.Widget):
         return PX + (self.get_width() - 2 * PX) * i / (len(self.horas) - 1)
 
     def _y(self, t):
-        temps = [h[1] for h in self.horas]
+        temps = [h[1] for h in self.horas if h[1] is not None]
         tmin, tmax = min(temps), max(temps)
         alt = self.get_height() - TOPO - BASE
         return TOPO + alt * (1 - (t - tmin) / max(tmax - tmin, 1))
@@ -102,7 +107,7 @@ class Grafico(Gtk.Widget):
         self.queue_draw()
         hora, temp, prob, cod = self.horas[destino]
         desc, _ = descrever(cod, dia=6 <= int(hora[:2]) < 18)
-        anunciar(self, frase_hora(hora, desc, cfg.fmt_temp(temp), prob))
+        anunciar(self, frase_hora(hora, desc, _texto_temp(temp), prob))
         return True
 
     def _dica(self, _w, _x, _y, _teclado, tooltip):
@@ -112,7 +117,7 @@ class Grafico(Gtk.Widget):
         desc, _ = descrever(cod, dia=6 <= int(hora[:2]) < 18)
         tooltip.set_text(
             f"{hora} — {desc}\n"
-            f"Temperatura: {cfg.fmt_temp(temp)}\n"
+            f"Temperatura: {_texto_temp(temp)}\n"
             f"Chance de chuva: {prob}% (probabilidade de chover nessa hora)"
         )
         return True
@@ -167,15 +172,18 @@ class Grafico(Gtk.Widget):
 
         # linha de temperatura
         pb = Gsk.PathBuilder.new()
+        ligar = False  # hora sem temperatura abre um vão na linha
         for i, (_, t, _, _) in enumerate(self.horas):
-            (pb.move_to if i == 0 else pb.line_to)(self._x(i), self._y(t))
+            if t is not None:
+                (pb.line_to if ligar else pb.move_to)(self._x(i), self._y(t))
+            ligar = t is not None
         stroke = Gsk.Stroke.new(2.5)
         stroke.set_line_cap(Gsk.LineCap.ROUND)
         stroke.set_line_join(Gsk.LineJoin.ROUND)
         snapshot.append_stroke(pb.to_path(), stroke, ac)
 
         # ponto na hora destacada
-        if self.hover is not None:
+        if self.hover is not None and self.horas[self.hover][1] is not None:
             cx, cy = self._x(self.hover), self._y(self.horas[self.hover][1])
             pb = Gsk.PathBuilder.new()
             pb.add_circle(Graphene.Point().init(cx, cy), 5)
@@ -188,4 +196,5 @@ class Grafico(Gtk.Widget):
             hora, t, _, _ = self.horas[i]
             cor = fg if i == self.hover else fg_suave
             self._texto(snapshot, hora, self._x(i), h - 6, cor)
-            self._texto(snapshot, cfg.fmt_temp(t), self._x(i), self._y(t) - 8, cor)
+            if t is not None:
+                self._texto(snapshot, cfg.fmt_temp(t), self._x(i), self._y(t) - 8, cor)
