@@ -15,6 +15,7 @@ from . import APP_ID
 OPCAO = "segundo-plano"
 _PORTAL = "org.freedesktop.portal.Desktop"
 _CAMINHO = "/org/freedesktop/portal/desktop"
+_MARCA = "X-Clima-Autostart=true"  # o portal grava o do Flatpak com o mesmo nome de arquivo
 _pedidos = 0
 
 
@@ -96,7 +97,7 @@ def _aspas(texto):
 def texto_autostart(programa=None):
     """`programa`: como o app foi aberto (sys.argv[0])."""
     programa = Path(programa or sys.argv[0]).absolute()
-    linhas = ["[Desktop Entry]", "Type=Application", "Name=Clima", f"Icon={APP_ID}"]
+    linhas = ["[Desktop Entry]", "Type=Application", "Name=Clima", f"Icon={APP_ID}", _MARCA]
     if programa.name == "__main__.py":  # python3 -m clima, a partir do código
         linhas += [f"Exec={_aspas(sys.executable)} -m clima --{OPCAO}",
                    f"Path={programa.parent.parent}"]
@@ -106,14 +107,14 @@ def texto_autostart(programa=None):
 
 
 def gravar_autostart(ligado):
-    """Cria ou apaga o arquivo; devolve se o app vai iniciar com a sessão."""
+    """Cria o arquivo, ou apaga se foi daqui; devolve se o app vai iniciar com a sessão."""
     caminho = caminho_autostart()
     try:
         if ligado:
             caminho.parent.mkdir(parents=True, exist_ok=True)
             caminho.write_text(texto_autostart(), encoding="utf-8")
-        else:
-            caminho.unlink(missing_ok=True)
+        elif caminho.exists() and _MARCA in caminho.read_text(encoding="utf-8", errors="replace"):
+            caminho.unlink()
     except OSError:
-        return caminho.exists()
+        return not ligado and caminho.exists()
     return ligado
