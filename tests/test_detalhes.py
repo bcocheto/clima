@@ -65,6 +65,14 @@ class TestQualidadeDoAr(unittest.TestCase):
         self.assertEqual(modelo.qualidade_ar(d)["pm2_5"], 20)
         self.assertEqual(modelo.texto_particulas(d), "20 · 14")
 
+    def test_serie_encerrada_nao_vale_como_as_ultimas_24_horas(self):
+        d = self.dados()  # a série acaba em 02/03 23:00
+        for hora, vale in (("03T00:15", True), ("03T05:00", True), ("03T06:00", False),
+                           ("04T05:00", False)):
+            with self.subTest(hora=hora):
+                d["current"]["time"] = f"2026-03-{hora}"
+                self.assertIs(modelo.qualidade_ar(d) is not None, vale)
+
     def test_sem_horas_suficientes_ou_sem_api(self):
         poucas = self.dados()
         poucas["ar"]["pm10"] = [None] * 48

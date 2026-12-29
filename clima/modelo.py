@@ -1,5 +1,5 @@
 """Lógica pura sobre a resposta da Open-Meteo (sem GTK, fácil de testar)."""
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 _DIAS = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]
 
@@ -175,10 +175,12 @@ def qualidade_ar(dados):
     if not ar or not agora:
         return None
     hora = agora[:13] + ":00"
+    # pelo horário, não pelas últimas 24 posições: uma série já encerrada fica fora da janela
+    inicio = (datetime.fromisoformat(hora) - timedelta(hours=23)).isoformat(timespec="minutes")
     medias = {}
     for campo in ("pm2_5", "pm10"):
-        valores = [v for t, v in zip(ar.get("time", ()), ar.get(campo, ())) if t <= hora][-24:]
-        valores = [v for v in valores if v is not None]
+        valores = [v for t, v in zip(ar.get("time", ()), ar.get(campo, ()))
+                   if inicio <= t <= hora and v is not None]
         if len(valores) < _HORAS_MINIMAS_AR:
             return None
         medias[campo] = sum(valores) / len(valores)
