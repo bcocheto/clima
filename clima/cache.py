@@ -90,7 +90,7 @@ class Cache:
 
     # ---------- alertas ----------
     def ler_alertas(self):
-        """(chuva, avisos): última vez que cada episódio foi visto e avisos já conhecidos."""
+        """(chuva, avisos): fim previsto da chuva já avisada e avisos já conhecidos."""
         c = self._ler(self.pasta / "alertas.json") or {}
         chuva, avisos = c.get("chuva"), c.get("avisos")
         if not _instantes(chuva):

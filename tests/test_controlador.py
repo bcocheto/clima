@@ -238,6 +238,61 @@ class TestDisco(Base):
         self.assertEqual(self.cache.ler_alertas()[1], {k: {"7": velho}})
 
 
+class TestEpisodioDeChuva(Base):
+    """Cada atualização vem com o próprio relógio: `hora` é o `current.time` da cidade."""
+    T0 = 1_000_000.0
+
+    def setUp(self):
+        super().setUp()
+        self.minuto = 0
+        self.trocar("time", mock.Mock(time=lambda: self.T0 + self.minuto * 60))
+        self.c.buscar_oficiais = mock.Mock()
+
+    def atualizar(self, minuto, *chuvas):
+        """`minuto` desde as 12:00; `chuvas`: fins dos passos com chuva, em minutos desde as 12:00."""
+        def hora(m):
+            return f"2026-12-29T{12 + m // 60:02d}:{m % 60:02d}"
+
+        self.minuto = minuto
+        d = previsao()
+        d["current"]["time"] = hora(minuto)
+        d["minutely_15"] = {"time": [hora(m) for m in chuvas], "precipitation": [1.0] * len(chuvas)}
+        self.c._ao_receber(self.sp, d)
+
+    def reabrir(self):
+        self.c = self.novo()
+        self.c.buscar_oficiais = mock.Mock()
+
+    def test_chuva_nova_depois_de_reabrir_volta_a_avisar(self):
+        self.atualizar(0, 30, 45)
+        self.reabrir()
+        self.atualizar(60, 105)  # outra chuva, chegando em 30 min
+        self.assertEqual(self.notificar.call_count, 2)
+
+    def test_mesma_chuva_nao_avisa_de_novo(self):
+        casos = {
+            "segue chovendo": ((30, 45, 60, 75), (60, 75, 90)),
+            "pancada logo em seguida": ((30, 45), (45, 75)),
+            "pancadas em sequência na mesma previsão": ((30, 45, 75, 90), (60, 90, 105)),
+            "previsão adiada antes de a chuva passar": ((30, 45), (15, 120)),
+        }
+        for nome, (primeira, (minuto, *depois)) in casos.items():
+            with self.subTest(nome):
+                self.cache.gravar_alertas({}, {})
+                self.notificar.reset_mock()
+                self.reabrir()
+                self.atualizar(0, *primeira)
+                self.reabrir()
+                self.atualizar(minuto, *depois)
+                self.notificar.assert_called_once()
+
+    def test_fim_muito_no_futuro_e_ignorado(self):
+        self.cache.gravar_alertas({chave(self.sp): self.T0 + controlador.EPISODIO_S + 60}, {})
+        self.reabrir()
+        self.atualizar(0, 30)
+        self.notificar.assert_called_once()
+
+
 class TestOficiais(Base):
     def test_falha_nas_previsoes_libera_nova_tentativa(self):
         self.c._baixar_oficiais = mock.Mock(return_value={"inmet": False, "cptec": []})

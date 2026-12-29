@@ -7,14 +7,15 @@ import time
 
 from gi.repository import Gio, GLib, GObject
 
-from . import alertas, atualidade, fontes, observacao
+from . import alertas, atualidade, fontes, modelo, observacao
 from .cache import Cache
 from .config import cfg
 from .store import Store, chave
 from .tarefas import main_thread
 
 RECENTE_S = 60  # não repete a busca de uma cidade que acabou de ser atualizada
-EPISODIO_S = 3 * 3600  # chuva avisada e não vista há mais que isso é outro episódio
+FOLGA_CHUVA_S = 30 * 60  # chuva que começa até isto depois do fim previsto é a mesma
+EPISODIO_S = 3 * 3600  # o alcance do minutely_15: um fim previsto além disso não é confiável
 AVISO_ESQUECER_S = 30 * 86400  # avisos do INMET duram dias; depois disso o id sai do disco
 
 
@@ -40,7 +41,7 @@ class Controlador(GObject.Object):
         self.falhas = {}  # chave -> erro da última busca (some quando uma busca dá certo)
         self.oficiais = {}  # chave da cidade -> {"avisos", "inmet", "cptec"} (None/ausente = carregando, False = falhou)
         self._do_disco = set()  # chaves cuja previsão ainda é a que estava gravada
-        # chave -> última vez que a chuva já avisada foi vista; chave -> {id do aviso: quando surgiu}
+        # chave -> fim previsto da chuva já avisada; chave -> {id do aviso: quando surgiu}
         self._avisados, self._avisos_vistos = self._cache.ler_alertas()
         self._lock_buscas = threading.Lock()  # separado: `_lock` fica preso durante um download
         self._em_curso = {}  # chave -> se a busca em andamento usa as fontes oficiais
@@ -213,10 +214,13 @@ class Controlador(GObject.Object):
         if not cfg.get("alertas"):
             return
         k, agora = chave(cidade), time.time()
-        ja_avisado = abs(agora - self._avisados.get(k, float("-inf"))) < EPISODIO_S
-        minutos, avisado = alertas.decidir_chuva(d, ja_avisado, True, cfg.get("antecedencia_min"))
+        antecedencia = cfg.get("antecedencia_min")
+        inicio = modelo.chuva_em_minutos(d, janela_min=antecedencia)
+        ja_avisado = inicio is not None and self._mesma_chuva(k, agora, agora + inicio * 60)
+        minutos, avisado = alertas.decidir_chuva(d, ja_avisado, True, antecedencia)
         if avisado:
-            self._avisados[k] = agora
+            fim = modelo.fim_da_chuva(d, inicio, FOLGA_CHUVA_S / 60)
+            self._avisados[k] = agora + fim * 60
             self._gravar_alertas()
         elif self._avisados.pop(k, None) is not None:
             self._gravar_alertas()
@@ -226,6 +230,14 @@ class Controlador(GObject.Object):
         n.set_body(alertas.texto_chuva(minutos, cfg.texto_janela()) + ".")
         n.set_icon(Gio.ThemedIcon.new("weather-showers-symbolic"))
         self._notificar(f"chuva-{k}", n)
+
+    def _mesma_chuva(self, k, agora, inicio):
+        """A chuva que começa em `inicio` é a que já foi avisada?"""
+        fim = self._avisados.get(k)
+        if fim is None or fim - agora > EPISODIO_S:  # nada avisado, ou relógio alterado
+            return False
+        # antes do fim previsto, uma previsão que só adiou a chuva não a torna outra
+        return agora < fim or inicio <= fim + FOLGA_CHUVA_S
 
     def _gravar_alertas(self):
         self._cache.gravar_alertas(self._avisados, self._avisos_vistos)

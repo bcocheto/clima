@@ -64,6 +64,23 @@ def chuva_em_minutos(dados, limiar_mm=0.1, janela_min=120):
     return None
 
 
+def fim_da_chuva(dados, inicio_min, folga_min, limiar_mm=0.1):
+    """Minutos até o fim da chuva que começa em `inicio_min` (de `chuva_em_minutos`).
+
+    Pancadas separadas por até `folga_min` contam como a mesma chuva.
+    """
+    m, agora = dados["minutely_15"], datetime.fromisoformat(dados["current"]["time"])
+    fim = None
+    for t, mm in zip(m["time"], m["precipitation"]):
+        delta = (datetime.fromisoformat(t) - agora).total_seconds() / 60
+        if delta < 0 or max(0, delta - 15) < inicio_min or (mm or 0) < limiar_mm:
+            continue
+        if fim is not None and delta - 15 - fim > folga_min:
+            break
+        fim = delta
+    return fim
+
+
 # ---------- blocos de detalhe (campo ausente, como em cache antigo, vira INDISPONIVEL) ----------
 INDISPONIVEL = "indisponível"
 
