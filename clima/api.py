@@ -1,6 +1,7 @@
 """Cliente da Open-Meteo (sem chave de API)."""
 import gzip
 import json
+import time
 import urllib.parse
 import urllib.request
 
@@ -10,6 +11,8 @@ FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
 AR_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
 USER_AGENT = f"clima-gtk/{__version__}"
+AR_VALIDADE_S = 3600
+_ar = {}  # "lat,lon" -> (instante da resposta, série horária)
 
 
 def obter_json(url, params=None, timeout=20):
@@ -44,9 +47,17 @@ def buscar_cidades(nome, quantidade=8):
 
 
 def qualidade_do_ar(lat, lon):
-    """MP2,5 e MP10 horários (CAMS) desde ontem, para a média de 24 h; None se a API falhar."""
+    """MP2,5 e MP10 horários (CAMS) desde ontem, para a média de 24 h; None se a API falhar.
+
+    O dado é horário: o que veio há menos de AR_VALIDADE_S é reaproveitado sem pedir de novo.
+    Falha não é guardada, então a atualização seguinte tenta outra vez.
+    """
+    cidade = f"{lat:.2f},{lon:.2f}"
+    quando, horas = _ar.get(cidade, (float("-inf"), None))
+    if 0 <= time.time() - quando < AR_VALIDADE_S:
+        return horas
     try:
-        return _get(
+        horas = _get(
             AR_URL,
             {
                 "latitude": lat,
@@ -56,14 +67,16 @@ def qualidade_do_ar(lat, lon):
                 "forecast_days": 1,
                 "timezone": "auto",
             },
-            timeout=8,  # é um extra: não pode segurar a previsão
+            timeout=8,
         )["hourly"]
     except Exception:
         return None
+    _ar[cidade] = (time.time(), horas)  # mesmo que ninguém esteja mais esperando
+    return horas
 
 
 def previsao(lat, lon):
-    dados = _get(
+    return _get(
         FORECAST_URL,
         {
             "latitude": lat,
@@ -80,5 +93,3 @@ def previsao(lat, lon):
             "timezone": "auto",
         },
     )
-    dados["ar"] = qualidade_do_ar(lat, lon)
-    return dados

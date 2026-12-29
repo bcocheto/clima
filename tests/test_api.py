@@ -93,21 +93,43 @@ class TestOpenMeteo(unittest.TestCase):
         for campo in ("uv_index_max", "sunrise", "sunset"):
             self.assertIn(campo, params["daily"].split(","))
 
-    def test_previsao_traz_a_qualidade_do_ar(self):
-        horas = {"time": [], "pm2_5": [], "pm10": []}
-        with mock.patch.object(api, "_get", side_effect=[{}, {"hourly": horas}]) as get:
-            self.assertEqual(api.previsao(-8.05, -34.88), {"ar": horas})
-        self.assertEqual(get.call_count, 2)
-        url, params = get.call_args.args
+
+class TestQualidadeDoAr(unittest.TestCase):
+    HORAS = {"time": [], "pm2_5": [], "pm10": []}
+
+    def setUp(self):
+        api._ar.clear()
+        self.addCleanup(api._ar.clear)
+        self.agora = 1000.0
+        self.get = mock.Mock(return_value={"hourly": self.HORAS})
+        for alvo, novo in (("_get", self.get), ("time", mock.Mock(time=lambda: self.agora))):
+            p = mock.patch.object(api, alvo, novo)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_pede_as_particulas(self):
+        self.assertEqual(api.qualidade_do_ar(-8.05, -34.88), self.HORAS)
+        url, params = self.get.call_args.args
         self.assertEqual(url, api.AR_URL)
         self.assertEqual(params, {"latitude": -8.05, "longitude": -34.88, "hourly": "pm2_5,pm10",
                                   "past_days": 1, "forecast_days": 1, "timezone": "auto"})
 
-    def test_falha_da_api_de_ar_nao_derruba_a_previsao(self):
-        for falha in (urllib.error.URLError("fora"), TimeoutError(), ValueError("html"), {}):
-            with mock.patch.object(api, "_get", side_effect=[{"current": {}}, falha]):
-                self.assertEqual(api.previsao(1.0, 2.0), {"current": {}, "ar": None})
+    def test_guarda_por_uma_hora_por_cidade(self):
+        api.qualidade_do_ar(1.0, 2.0)
+        self.agora += api.AR_VALIDADE_S - 1
+        self.assertEqual(api.qualidade_do_ar(1.0, 2.0), self.HORAS)
+        self.assertEqual(self.get.call_count, 1)
+        api.qualidade_do_ar(3.0, 4.0)  # outra cidade
+        self.agora += 1
+        api.qualidade_do_ar(1.0, 2.0)
+        self.assertEqual(self.get.call_count, 3)
 
+    def test_falha_nao_e_guardada(self):
+        for falha in (urllib.error.URLError("fora"), TimeoutError(), ValueError("html"), {}):
+            self.get.side_effect = [falha, {"hourly": self.HORAS}]
+            api._ar.clear()
+            self.assertIsNone(api.qualidade_do_ar(1.0, 2.0))
+            self.assertEqual(api.qualidade_do_ar(1.0, 2.0), self.HORAS)
 
 if __name__ == "__main__":
     unittest.main()

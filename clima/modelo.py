@@ -1,5 +1,5 @@
 """Lógica pura sobre a resposta da Open-Meteo (sem GTK, fácil de testar)."""
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 _DIAS = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]
 
@@ -58,10 +58,27 @@ def chuva_em_minutos(dados, limiar_mm=0.1, janela_min=120):
             break
         if (mm or 0) >= limiar_mm:
             minutos = int(max(0, delta - 15))
-            if minutos == 0 and dados.get("ajuste", {}).get("chovendo") is False:
-                continue  # o modelo diz que chove agora, mas o consenso/radar/METAR dizem que não
+            if minutos == 0 and "ajuste" in dados and dados["ajuste"].get("chovendo") is not True:
+                continue  # o modelo diz que chove agora, mas o consenso não confirma (ou venceu)
             return minutos
     return None
+
+
+def fim_da_chuva(dados, inicio_min, folga_min, limiar_mm=0.1):
+    """Minutos até o fim da chuva que começa em `inicio_min` (de `chuva_em_minutos`).
+
+    Pancadas separadas por até `folga_min` contam como a mesma chuva.
+    """
+    m, agora = dados["minutely_15"], datetime.fromisoformat(dados["current"]["time"])
+    fim = None
+    for t, mm in zip(m["time"], m["precipitation"]):
+        delta = (datetime.fromisoformat(t) - agora).total_seconds() / 60
+        if delta < 0 or max(0, delta - 15) < inicio_min or (mm or 0) < limiar_mm:
+            continue
+        if fim is not None and delta - 15 - fim > folga_min:
+            break
+        fim = delta
+    return fim
 
 
 # ---------- blocos de detalhe (campo ausente, como em cache antigo, vira INDISPONIVEL) ----------
@@ -130,6 +147,8 @@ def texto_sol(dados):
     nascer, por = _hoje(dados, "sunrise"), _hoje(dados, "sunset")
     if not nascer or not por:
         return INDISPONIVEL
+    if nascer[11:16] == por[11:16]:  # dia ou noite polar: a Open-Meteo manda 00:00 nos dois
+        return "não há hoje"
     return f"{nascer[11:16]} · {por[11:16]}"
 
 
@@ -175,10 +194,12 @@ def qualidade_ar(dados):
     if not ar or not agora:
         return None
     hora = agora[:13] + ":00"
+    # pelo horário, não pelas últimas 24 posições: uma série já encerrada fica fora da janela
+    inicio = (datetime.fromisoformat(hora) - timedelta(hours=23)).isoformat(timespec="minutes")
     medias = {}
     for campo in ("pm2_5", "pm10"):
-        valores = [v for t, v in zip(ar.get("time", ()), ar.get(campo, ())) if t <= hora][-24:]
-        valores = [v for v in valores if v is not None]
+        valores = [v for t, v in zip(ar.get("time", ()), ar.get(campo, ()))
+                   if inicio <= t <= hora and v is not None]
         if len(valores) < _HORAS_MINIMAS_AR:
             return None
         medias[campo] = sum(valores) / len(valores)

@@ -40,6 +40,16 @@ class TestCache(unittest.TestCase):
                 self.arquivo.write_bytes(conteudo)
                 self.assertIsNone(self.cache.ler_previsao(K))
 
+    def test_instante_absurdo_e_ignorado(self):
+        self.arquivo.parent.mkdir(parents=True)
+        for instante in ("NaN", "Infinity", "1e20", "-1", "1" + "0" * 400):
+            with self.subTest(instante=instante[:10]):
+                self.arquivo.write_text(f'{{"versao": 1, "dados": {{}}, "coletado_em": {instante}}}')
+                self.assertIsNone(self.cache.ler_previsao(K))
+                (self.pasta / "alertas.json").write_text(
+                    f'{{"versao": 1, "chuva": {{"a": {instante}}}, "avisos": {{}}}}')
+                self.assertEqual(self.cache.ler_alertas(), ({}, {}))
+
     def test_gravacao_interrompida_preserva_o_arquivo_anterior(self):
         self.cache.gravar_previsao(K, D, 1)
         with mock.patch("clima.cache.os.replace", side_effect=OSError("disco cheio")):

@@ -18,8 +18,12 @@ def pasta_cache():
     return base / "clima"
 
 
+_INSTANTE_MAX = 4102444800  # ano 2100: acima disso `datetime.fromtimestamp` pode estourar
+
+
 def _numero(valor):
-    return type(valor) in (int, float)
+    """Um instante plausível; NaN e infinito também reprovam na comparação."""
+    return type(valor) in (int, float) and 0 <= valor <= _INSTANTE_MAX
 
 
 def _instantes(valor):
@@ -86,7 +90,7 @@ class Cache:
 
     # ---------- alertas ----------
     def ler_alertas(self):
-        """(chuva, avisos): última vez que cada episódio foi visto e avisos já conhecidos."""
+        """(chuva, avisos): fim previsto da chuva já avisada e avisos já conhecidos."""
         c = self._ler(self.pasta / "alertas.json") or {}
         chuva, avisos = c.get("chuva"), c.get("avisos")
         if not _instantes(chuva):

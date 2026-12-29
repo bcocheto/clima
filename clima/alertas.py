@@ -5,7 +5,13 @@ from . import modelo
 def texto_chuva(minutos, janela):
     """`janela` é o período consultado por extenso, por exemplo "2 horas"."""
     if minutos is None:
-        return f"Sem chuva prevista nos próximos {janela}"
+        if janela == "1 hora":
+            periodo = "na próxima hora"
+        elif janela.endswith("horas"):
+            periodo = f"nas próximas {janela}"
+        else:
+            periodo = f"nos próximos {janela}"
+        return f"Sem chuva prevista {periodo}"
     if minutos <= 0:
         return "Chovendo agora"
     return f"Chuva prevista em cerca de {minutos} min"

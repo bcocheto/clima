@@ -122,6 +122,31 @@ class TestDesenho(Base):
         snapshot.append_fill.assert_called_once()
         self.assertIn("02:00", [c.args[1] for c in g._texto.call_args_list])
 
+    def test_geometria_ignora_a_hora_sem_medicao(self):
+        g = falso([10, None, 30])
+        self.assertEqual((g._y(30), g._y(10)), (TOPO, ALTURA - BASE))
+
+    def test_desenho_pula_o_ponto(self):
+        for temps in ([None, 2, 3, 4], [1, None, 3, 4], [None] * 4):
+            for hover in (None, temps.index(None)):
+                with self.subTest(temps=temps, hover=hover):
+                    g = falso(temps)
+                    g.hover = hover
+                    snapshot = self.desenhar(g)
+                    snapshot.append_fill.assert_not_called()  # sem ponto onde não há medição
+                    rotulos = [c.args[1] for c in g._texto.call_args_list]
+                    self.assertNotIn(None, rotulos)
+
+    def test_dica_e_teclado(self):
+        g = falso([None, 20])
+        g.hover = 0
+        dica = mock.Mock()
+        self.assertTrue(Grafico._dica(g, None, 0, 0, False, dica))
+        self.assertIn("Temperatura: indisponível", dica.set_text.call_args.args[0])
+        with mock.patch.object(grafico, "anunciar") as anunciar:
+            self.assertTrue(Grafico._ao_teclar(g, None, Gdk.KEY_Home, None, Gdk.ModifierType(0)))
+        self.assertIn("indisponível", anunciar.call_args.args[1])
+
 
 if __name__ == "__main__":
     unittest.main()

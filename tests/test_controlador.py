@@ -41,6 +41,9 @@ class Base(unittest.TestCase):
         # threads rodam na hora, na própria thread do teste
         self.trocar("main_thread", lambda fn, *a: fn(*a))
         self.trocar("threading.Thread", lambda target, daemon: mock.Mock(start=target))
+        self.glib = mock.Mock()
+        self.glib.timeout_add_seconds.side_effect = range(100, 200)
+        self.trocar("GLib", self.glib)
         self.notificar = mock.Mock()
         self.store, self.cache = store, Cache(Path(pasta.name) / "cache")
         self.sp, self.lisboa = store.cidades
@@ -95,6 +98,13 @@ class TestPrevisao(Base):
         self.notificar.assert_called_once()
         self.assertEqual(self.notificar.call_args.args[0], f"chuva-{chave(self.sp)}")
         self.c.buscar_oficiais.assert_called_with(self.sp, previsoes=True)
+
+    def test_falha_do_ar_nao_apaga_o_valor_que_havia(self):
+        ar = {"time": ["2026-12-29T12:00"], "pm2_5": [1.0], "pm10": [2.0]}
+        self.c._ao_receber(self.sp, {**previsao(), "ar": ar})
+        self.c._ao_receber(self.sp, {**previsao(), "ar": None})
+        self.assertEqual(self.c.dados[chave(self.sp)]["ar"], ar)
+        self.assertEqual(self.cache.ler_previsao(chave(self.sp))[0]["ar"], ar)
 
     def test_previsoes_oficiais_so_para_a_cidade_na_tela(self):
         self.c._ao_receber(self.sp, previsao())
@@ -229,6 +239,136 @@ class TestDisco(Base):
         self.cache.gravar_alertas({}, {k: {"1": velho, "7": velho}})
         self.assertEqual(self.novo()._registrar_avisos(k, [AVISO]), [])
         self.assertEqual(self.cache.ler_alertas()[1], {k: {"7": velho}})
+
+
+class TestEpisodioDeChuva(Base):
+    """Cada atualização vem com o próprio relógio: `hora` é o `current.time` da cidade."""
+    T0 = 1_000_000.0
+
+    def setUp(self):
+        super().setUp()
+        self.minuto = 0
+        self.trocar("time", mock.Mock(time=lambda: self.T0 + self.minuto * 60))
+        self.c.buscar_oficiais = mock.Mock()
+
+    def atualizar(self, minuto, *chuvas):
+        """`minuto` desde as 12:00; `chuvas`: fins dos passos com chuva, em minutos desde as 12:00."""
+        def hora(m):
+            return f"2026-12-29T{12 + m // 60:02d}:{m % 60:02d}"
+
+        self.minuto = minuto
+        d = previsao()
+        d["current"]["time"] = hora(minuto)
+        d["minutely_15"] = {"time": [hora(m) for m in chuvas], "precipitation": [1.0] * len(chuvas)}
+        self.c._ao_receber(self.sp, d)
+
+    def reabrir(self):
+        self.c = self.novo()
+        self.c.buscar_oficiais = mock.Mock()
+
+    def test_chuva_nova_depois_de_reabrir_volta_a_avisar(self):
+        self.atualizar(0, 30, 45)
+        self.reabrir()
+        self.atualizar(60, 105)  # outra chuva, chegando em 30 min
+        self.assertEqual(self.notificar.call_count, 2)
+
+    def test_outra_chuva_avisa_mesmo_antes_do_fim_previsto_da_anterior(self):
+        self.atualizar(0, 30, 45, 60, 75)  # avisada, com fim previsto às 13:15
+        self.reabrir()
+        self.atualizar(60, 135)  # 13:00: a próxima só começa às 14:00
+        self.assertEqual(self.notificar.call_count, 2)
+
+    def test_previsao_que_oscila_nao_repete_o_aviso(self):
+        self.atualizar(0, 30, 45, 60, 75)
+        self.atualizar(15, 30)  # encurtou
+        self.atualizar(30, 90)  # voltou a se estender até perto do fim já avisado
+        self.notificar.assert_called_once()
+
+    def test_mesma_chuva_nao_avisa_de_novo(self):
+        casos = {
+            "segue chovendo": ((30, 45, 60, 75), (60, 75, 90)),
+            "pancada logo em seguida": ((30, 45), (45, 75)),
+            "pancadas em sequência na mesma previsão": ((30, 45, 75, 90), (60, 90, 105)),
+        }
+        for nome, (primeira, (minuto, *depois)) in casos.items():
+            with self.subTest(nome):
+                self.cache.gravar_alertas({}, {})
+                self.notificar.reset_mock()
+                self.reabrir()
+                self.atualizar(0, *primeira)
+                self.reabrir()
+                self.atualizar(minuto, *depois)
+                self.notificar.assert_called_once()
+
+    def test_fim_muito_no_futuro_e_ignorado(self):
+        self.cache.gravar_alertas({chave(self.sp): self.T0 + controlador.EPISODIO_S + 60}, {})
+        self.reabrir()
+        self.atualizar(0, 30)
+        self.notificar.assert_called_once()
+
+
+class TestNovaTentativa(Base):
+    def setUp(self):
+        super().setUp()
+        self.c.buscar_oficiais = mock.Mock()
+        self.rede = mock.Mock(side_effect=OSError("sem rede"))
+        self.trocar("observacao.previsao_refinada", self.rede)
+
+    def agendadas(self):
+        return [c.args[0] for c in self.glib.timeout_add_seconds.call_args_list]
+
+    def disparar(self):
+        self.assertIs(self.glib.timeout_add_seconds.call_args.args[1](), False)
+
+    def test_recuo_crescente_com_um_timer_para_todas(self):
+        self.valores["intervalo_min"] = 60
+        self.c.buscar_todas()
+        self.assertEqual(self.agendadas(), [60])  # duas cidades falharam, um timer
+        for _ in range(4):
+            self.disparar()
+        self.assertEqual(self.agendadas(), [60, 120, 300, 600, 1800])
+        self.assertEqual(self.rede.call_count, 10)
+        self.disparar()  # acabou o recuo: fica para o intervalo normal
+        self.assertEqual(len(self.agendadas()), 5)
+
+    def test_nao_passa_do_intervalo_configurado(self):
+        self.valores["intervalo_min"] = 5
+        self.c.buscar_todas()
+        for _ in range(2):
+            self.disparar()
+        self.assertEqual(self.agendadas(), [60, 120])
+
+    def test_tenta_so_as_que_falharam_sem_limpar_a_falha(self):
+        self.rede.side_effect = [previsao(), OSError("sem rede")]
+        self.c.buscar_todas()
+        self.rede.side_effect = OSError("sem rede")
+        self.rede.reset_mock()
+        self.c.buscar = mock.Mock()
+        self.disparar()
+        self.assertEqual([c.args[0] for c in self.rede.call_args_list], [LISBOA["lat"]])
+        self.c.buscar.assert_not_called()
+
+    def test_sucesso_cancela_e_recomeca_o_recuo(self):
+        self.c.buscar_todas()
+        self.disparar()
+        self.rede.side_effect = lambda *_: previsao()
+        self.c.buscar_todas()
+        self.glib.source_remove.assert_called_once_with(101)
+        self.rede.side_effect = OSError("sem rede")
+        self.c.buscar_todas(forcar=True)
+        self.assertEqual(self.agendadas(), [60, 120, 60])
+
+    def test_intervalo_normal_substitui_a_tentativa_pendente(self):
+        self.c.buscar_todas()
+        self.c._tick()
+        self.glib.source_remove.assert_called_once_with(100)
+        self.assertEqual(self.agendadas(), [60, 60])
+
+    def test_remover_a_unica_cidade_com_falha_cancela(self):
+        self.rede.side_effect = [previsao(), OSError("sem rede")]
+        self.c.buscar_todas()
+        self.c.remover(self.lisboa)
+        self.glib.source_remove.assert_called_once_with(100)
 
 
 class TestOficiais(Base):

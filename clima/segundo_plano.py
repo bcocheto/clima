@@ -106,15 +106,31 @@ def texto_autostart(programa=None):
     return "\n".join(linhas) + "\n"
 
 
+def autostart_de_outra_instalacao():
+    """True se o arquivo existe sem a marca daqui (o do Flatpak, ou um editado à mão)."""
+    try:
+        texto = caminho_autostart().read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return False
+    except OSError:  # não dá para ler: na dúvida, não é nosso
+        return True
+    return _MARCA not in texto
+
+
 def gravar_autostart(ligado):
-    """Cria o arquivo, ou apaga se foi daqui; devolve se o app vai iniciar com a sessão."""
+    """Cria ou apaga o arquivo, sem tocar no de outra instalação.
+
+    Devolve se o app daqui vai iniciar com a sessão; False ao ligar faz a interface avisar.
+    """
     caminho = caminho_autostart()
     try:
+        if autostart_de_outra_instalacao():
+            return False
         if ligado:
             caminho.parent.mkdir(parents=True, exist_ok=True)
             caminho.write_text(texto_autostart(), encoding="utf-8")
-        elif caminho.exists() and _MARCA in caminho.read_text(encoding="utf-8", errors="replace"):
-            caminho.unlink()
+        else:
+            caminho.unlink(missing_ok=True)
     except OSError:
         return not ligado and caminho.exists()
     return ligado

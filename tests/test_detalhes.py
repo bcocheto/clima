@@ -45,6 +45,16 @@ class TestConversoes(unittest.TestCase):
             self.assertEqual(modelo.texto_visibilidade({"current": {"visibility": metros}}), texto)
 
 
+class TestSolPolar(unittest.TestCase):
+    def sol(self, nascer, por):
+        return modelo.texto_sol({"daily": {"sunrise": [nascer], "sunset": [por]}})
+
+    def test_nascer_igual_ao_por_nao_e_horario(self):
+        # resposta real da Open-Meteo para Longyearbyen na noite polar
+        self.assertEqual(self.sol("2026-12-29T00:00", "2026-12-29T00:00"), "não há hoje")
+        self.assertEqual(self.sol("2026-06-29T00:00", "2026-06-30T00:00"), "não há hoje")
+
+
 class TestQualidadeDoAr(unittest.TestCase):
     def dados(self, **kw):
         return {"current": {"time": "2026-03-02T12:15"}, "ar": ar(**kw)}
@@ -64,6 +74,14 @@ class TestQualidadeDoAr(unittest.TestCase):
         d["ar"]["pm2_5"] = [500] * 13 + [10] * 12 + [30] * 12 + [500] * 11
         self.assertEqual(modelo.qualidade_ar(d)["pm2_5"], 20)
         self.assertEqual(modelo.texto_particulas(d), "20 · 14")
+
+    def test_serie_encerrada_nao_vale_como_as_ultimas_24_horas(self):
+        d = self.dados()  # a série acaba em 02/03 23:00
+        for hora, vale in (("03T00:15", True), ("03T05:00", True), ("03T06:00", False),
+                           ("04T05:00", False)):
+            with self.subTest(hora=hora):
+                d["current"]["time"] = f"2026-03-{hora}"
+                self.assertIs(modelo.qualidade_ar(d) is not None, vale)
 
     def test_sem_horas_suficientes_ou_sem_api(self):
         poucas = self.dados()

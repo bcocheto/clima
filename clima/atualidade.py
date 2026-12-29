@@ -47,8 +47,10 @@ def _avancar(dados, idade):
         "current": {**dados["current"], "time": momento.strftime("%Y-%m-%dT%H:%M")},
         "daily": {k: v[passados:] if isinstance(v, list) else v for k, v in diario.items()},
     }
-    if "ajuste" in dados:  # o consenso sobre estar chovendo só valia para a hora da coleta
-        novo["ajuste"] = {k: v for k, v in dados["ajuste"].items() if k != "chovendo"}
+    # O consenso sobre estar chovendo vale pelo mesmo tempo que o céu mostrado; depois vira
+    # "não se sabe" (None), e não silêncio que o modelo sozinho preencheria.
+    if "ajuste" in dados and idade > IDADE_MAX_AGORA_S:
+        novo["ajuste"] = {**dados["ajuste"], "chovendo": None}
     return novo
 
 
