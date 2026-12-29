@@ -41,6 +41,9 @@ class Base(unittest.TestCase):
         # threads rodam na hora, na própria thread do teste
         self.trocar("main_thread", lambda fn, *a: fn(*a))
         self.trocar("threading.Thread", lambda target, daemon: mock.Mock(start=target))
+        self.glib = mock.Mock()
+        self.glib.timeout_add_seconds.side_effect = range(100, 200)
+        self.trocar("GLib", self.glib)
         self.notificar = mock.Mock()
         self.store, self.cache = store, Cache(Path(pasta.name) / "cache")
         self.sp, self.lisboa = store.cidades
@@ -291,6 +294,70 @@ class TestEpisodioDeChuva(Base):
         self.reabrir()
         self.atualizar(0, 30)
         self.notificar.assert_called_once()
+
+
+class TestNovaTentativa(Base):
+    def setUp(self):
+        super().setUp()
+        self.c.buscar_oficiais = mock.Mock()
+        self.rede = mock.Mock(side_effect=OSError("sem rede"))
+        self.trocar("observacao.previsao_refinada", self.rede)
+
+    def agendadas(self):
+        return [c.args[0] for c in self.glib.timeout_add_seconds.call_args_list]
+
+    def disparar(self):
+        self.assertIs(self.glib.timeout_add_seconds.call_args.args[1](), False)
+
+    def test_recuo_crescente_com_um_timer_para_todas(self):
+        self.valores["intervalo_min"] = 60
+        self.c.buscar_todas()
+        self.assertEqual(self.agendadas(), [60])  # duas cidades falharam, um timer
+        for _ in range(4):
+            self.disparar()
+        self.assertEqual(self.agendadas(), [60, 120, 300, 600, 1800])
+        self.assertEqual(self.rede.call_count, 10)
+        self.disparar()  # acabou o recuo: fica para o intervalo normal
+        self.assertEqual(len(self.agendadas()), 5)
+
+    def test_nao_passa_do_intervalo_configurado(self):
+        self.valores["intervalo_min"] = 5
+        self.c.buscar_todas()
+        for _ in range(2):
+            self.disparar()
+        self.assertEqual(self.agendadas(), [60, 120])
+
+    def test_tenta_so_as_que_falharam_sem_limpar_a_falha(self):
+        self.rede.side_effect = [previsao(), OSError("sem rede")]
+        self.c.buscar_todas()
+        self.rede.side_effect = OSError("sem rede")
+        self.rede.reset_mock()
+        self.c.buscar = mock.Mock()
+        self.disparar()
+        self.assertEqual([c.args[0] for c in self.rede.call_args_list], [LISBOA["lat"]])
+        self.c.buscar.assert_not_called()
+
+    def test_sucesso_cancela_e_recomeca_o_recuo(self):
+        self.c.buscar_todas()
+        self.disparar()
+        self.rede.side_effect = lambda *_: previsao()
+        self.c.buscar_todas()
+        self.glib.source_remove.assert_called_once_with(101)
+        self.rede.side_effect = OSError("sem rede")
+        self.c.buscar_todas(forcar=True)
+        self.assertEqual(self.agendadas(), [60, 120, 60])
+
+    def test_intervalo_normal_substitui_a_tentativa_pendente(self):
+        self.c.buscar_todas()
+        self.c._tick()
+        self.glib.source_remove.assert_called_once_with(100)
+        self.assertEqual(self.agendadas(), [60, 60])
+
+    def test_remover_a_unica_cidade_com_falha_cancela(self):
+        self.rede.side_effect = [previsao(), OSError("sem rede")]
+        self.c.buscar_todas()
+        self.c.remover(self.lisboa)
+        self.glib.source_remove.assert_called_once_with(100)
 
 
 class TestOficiais(Base):

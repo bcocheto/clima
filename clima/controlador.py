@@ -14,6 +14,7 @@ from .store import Store, chave
 from .tarefas import main_thread
 
 RECENTE_S = 60  # não repete a busca de uma cidade que acabou de ser atualizada
+RECUO_S = (60, 120, 300, 600, 1800)  # esperas entre tentativas depois de uma falha (login sem rede)
 FOLGA_CHUVA_S = 30 * 60  # chuva que começa até isto depois do fim previsto é a mesma
 EPISODIO_S = 3 * 3600  # o alcance do minutely_15: um fim previsto além disso não é confiável
 AVISO_ESQUECER_S = 30 * 86400  # avisos do INMET duram dias; depois disso o id sai do disco
@@ -49,6 +50,8 @@ class Controlador(GObject.Object):
         self._avisos_cache = (0, [])
         self._lock = threading.Lock()
         self._timer = None
+        self._retentativa = None  # timer da nova tentativa, um só para todas as cidades
+        self._rodada = 0  # quantas tentativas já foram feitas desde que tudo deu certo
         self._fontes_br = cfg.get("fontes_br")  # para notar quando a preferência muda
         self._carregar_do_disco()
 
@@ -73,8 +76,34 @@ class Controlador(GObject.Object):
         self._timer = GLib.timeout_add_seconds(cfg.get("intervalo_min") * 60, self._tick)
 
     def _tick(self):
+        self._cancelar_retentativa()  # esta rodada já tenta todas
         self.buscar_todas()
         return True
+
+    def _agendar_retentativa(self):
+        """Depois de uma falha, tenta antes do intervalo normal, com recuo crescente."""
+        if self._retentativa is not None or self._rodada >= len(RECUO_S):
+            return
+        espera = RECUO_S[self._rodada]
+        if espera < cfg.get("intervalo_min") * 60:
+            self._retentativa = GLib.timeout_add_seconds(espera, self._tentar_de_novo)
+
+    def _tentar_de_novo(self):
+        self._retentativa = None
+        self._rodada += 1
+        # sem passar por `buscar`: a falha continua na tela até uma busca dar certo
+        self._buscar([c for c in self.store.cidades if chave(c) in self.falhas], forcar=False)
+        return False
+
+    def _cancelar_retentativa(self):
+        if self._retentativa is not None:
+            GLib.source_remove(self._retentativa)
+            self._retentativa = None
+
+    def _sem_falhas(self):
+        if not self.falhas:
+            self._cancelar_retentativa()
+            self._rodada = 0
 
     def ao_mudar_config(self):
         self._armar_timer()
@@ -94,6 +123,7 @@ class Controlador(GObject.Object):
             d.pop(k, None)
         if [d.pop(k, None) for d in (self._avisados, self._avisos_vistos)] != [None, None]:
             self._gravar_alertas()
+        self._sem_falhas()
 
     # ---------- previsão ----------
     def _guardar(self, cidade, d):
@@ -196,6 +226,7 @@ class Controlador(GObject.Object):
         self._liberar(cidade)
         if self._acompanhada(cidade):
             self.falhas[chave(cidade)] = erro
+            self._agendar_retentativa()
             self.emit("falha", cidade)
 
     def _ao_receber(self, cidade, d):
@@ -204,6 +235,7 @@ class Controlador(GObject.Object):
             return
         self._guardar(cidade, d)
         self.falhas.pop(chave(cidade), None)
+        self._sem_falhas()
         self.emit("previsao", cidade, d)
         self._avisar_chuva(cidade, d)
         self.buscar_oficiais(cidade, previsoes=self.selecionada(cidade))
