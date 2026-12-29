@@ -24,7 +24,7 @@ Clima agora, próximas 24 horas, 7 dias, várias cidades — e, no Brasil, aviso
 
 | | Recurso | Detalhe |
 |---|---|---|
-| 🌤️ | **Clima agora** | Temperatura grande, sensação térmica, umidade, vento e chance de chuva, com o fundo mudando conforme o tempo (céu limpo, noite, nublado, chuva, tempestade, neve, neblina) |
+| 🌤️ | **Clima agora** | Temperatura grande, sensação térmica, umidade, vento (direção e rajadas), chance de chuva, índice UV, nascer e pôr do sol, ponto de orvalho, visibilidade e qualidade do ar, com o fundo mudando conforme o tempo (céu limpo, noite, nublado, chuva, tempestade, neve, neblina) |
 | 🎯 | **Agora mais preciso** | A temperatura e a chuva de agora são corrigidas por consenso de 4 modelos, METAR de aeroportos próximos, estações do INMET e radar, em vez de confiar num modelo só |
 | 🛰️ | **Radar de chuva** | Mini-radar sempre animado entre o gráfico de 24 h e os 7 dias (pausa quando a janela some); clique, ou o botão do topo, abre o radar completo com zoom e arrasto |
 | 📈 | **Próximas 24 horas** | Gráfico de temperatura com a chance de chuva em barras; passe o mouse numa hora para ver os detalhes |
@@ -82,6 +82,7 @@ flatpak run io.github.bcocheto.Clima
 | Fonte | Uso |
 |---|---|
 | [Open-Meteo](https://open-meteo.com) | Previsão principal e busca de cidades (sem chave de API) |
+| [Open-Meteo Air Quality](https://open-meteo.com/en/docs/air-quality-api) | Qualidade do ar (MP2,5 e MP10): dados [CAMS](https://atmosphere.copernicus.eu) ENSEMBLE e previsão global do CAMS, via Open-Meteo (CC BY 4.0); o IQAr é calculado pelo app |
 | Open-Meteo (ICON, GFS, ECMWF) | Comparação entre modelos para corrigir o "agora" |
 | [Aviation Weather](https://aviationweather.gov) | METAR de aeroportos até 80 km (temperatura, umidade, chuva) |
 | [RainViewer](https://www.rainviewer.com) + [OpenStreetMap](https://www.openstreetmap.org/copyright) | Quadros do radar e mapa de fundo |

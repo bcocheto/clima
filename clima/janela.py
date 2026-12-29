@@ -199,7 +199,7 @@ class Janela(Adw.ApplicationWindow):
         box.append(rotulo("Próximas 24 horas", ["clima-secao"]))
         box.append(rotulo(
             "Linha: temperatura · Barras: chance de chuva · Passe o mouse sobre uma hora",
-            ["clima-meta"], margin_start=4,
+            ["clima-meta"], margin_start=4, wrap=True,
         ))
         card = Gtk.Box(css_classes=["clima-card"])
         self.grafico = Grafico()
@@ -439,6 +439,9 @@ class Janela(Adw.ApplicationWindow):
             Gtk.License.CUSTOM,
             'Dados meteorológicos de <a href="https://open-meteo.com/">Open-Meteo.com</a> '
             '(licença <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).\n\n'
+            "Qualidade do ar: dados CAMS ENSEMBLE e previsão global do CAMS (Copernicus "
+            'Atmosphere Monitoring Service), via <a href="https://open-meteo.com/">'
+            "Open-Meteo.com</a>; o índice é calculado pelo app.\n\n"
             "Para cidades no Brasil: avisos, previsões e estações do INMET, previsão do CPTEC/INPE "
             "(via BrasilAPI) e códigos de município do IBGE.\n\n"
             'Nome da cidade em "Usar minha localização": Nominatim, dados © colaboradores do '

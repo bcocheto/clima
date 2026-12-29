@@ -8,6 +8,7 @@ from . import __version__
 
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
+AR_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
 USER_AGENT = f"clima-gtk/{__version__}"
 
 
@@ -42,20 +43,42 @@ def buscar_cidades(nome, quantidade=8):
     ]
 
 
+def qualidade_do_ar(lat, lon):
+    """MP2,5 e MP10 horários (CAMS) desde ontem, para a média de 24 h; None se a API falhar."""
+    try:
+        return _get(
+            AR_URL,
+            {
+                "latitude": lat,
+                "longitude": lon,
+                "hourly": "pm2_5,pm10",
+                "past_days": 1,
+                "forecast_days": 1,
+                "timezone": "auto",
+            },
+            timeout=8,  # é um extra: não pode segurar a previsão
+        )["hourly"]
+    except Exception:
+        return None
+
+
 def previsao(lat, lon):
-    return _get(
+    dados = _get(
         FORECAST_URL,
         {
             "latitude": lat,
             "longitude": lon,
             "current": "temperature_2m,apparent_temperature,relative_humidity_2m,"
-            "weather_code,wind_speed_10m,is_day,precipitation,cloud_cover,pressure_msl",
+            "weather_code,wind_speed_10m,is_day,precipitation,cloud_cover,pressure_msl,"
+            "wind_direction_10m,wind_gusts_10m,uv_index,dew_point_2m,visibility",
             "hourly": "temperature_2m,precipitation_probability,weather_code",
             "daily": "weather_code,temperature_2m_max,temperature_2m_min,"
-            "precipitation_probability_max",
+            "precipitation_probability_max,uv_index_max,sunrise,sunset",
             "minutely_15": "precipitation",
             "forecast_minutely_15": 12,
             "forecast_days": 7,
             "timezone": "auto",
         },
     )
+    dados["ar"] = qualidade_do_ar(lat, lon)
+    return dados

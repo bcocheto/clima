@@ -79,14 +79,34 @@ class TestOpenMeteo(unittest.TestCase):
 
     def test_previsao_pede_o_que_o_modelo_usa(self):
         with mock.patch.object(api, "_get", return_value={"ok": True}) as get:
-            self.assertEqual(api.previsao(-8.05, -34.88), {"ok": True})
-        url, params = get.call_args.args
+            self.assertTrue(api.previsao(-8.05, -34.88)["ok"])
+        url, params = get.call_args_list[0].args
         self.assertEqual(url, api.FORECAST_URL)
         self.assertEqual((params["latitude"], params["longitude"]), (-8.05, -34.88))
         self.assertEqual((params["forecast_days"], params["timezone"]), (7, "auto"))
         self.assertEqual(params["minutely_15"], "precipitation")
         for campo in ("temperature_2m", "apparent_temperature", "is_day", "wind_speed_10m"):
             self.assertIn(campo, params["current"].split(","))
+        for campo in ("wind_direction_10m", "wind_gusts_10m", "uv_index",
+                      "dew_point_2m", "visibility"):
+            self.assertIn(campo, params["current"].split(","))
+        for campo in ("uv_index_max", "sunrise", "sunset"):
+            self.assertIn(campo, params["daily"].split(","))
+
+    def test_previsao_traz_a_qualidade_do_ar(self):
+        horas = {"time": [], "pm2_5": [], "pm10": []}
+        with mock.patch.object(api, "_get", side_effect=[{}, {"hourly": horas}]) as get:
+            self.assertEqual(api.previsao(-8.05, -34.88), {"ar": horas})
+        self.assertEqual(get.call_count, 2)
+        url, params = get.call_args.args
+        self.assertEqual(url, api.AR_URL)
+        self.assertEqual(params, {"latitude": -8.05, "longitude": -34.88, "hourly": "pm2_5,pm10",
+                                  "past_days": 1, "forecast_days": 1, "timezone": "auto"})
+
+    def test_falha_da_api_de_ar_nao_derruba_a_previsao(self):
+        for falha in (urllib.error.URLError("fora"), TimeoutError(), ValueError("html"), {}):
+            with mock.patch.object(api, "_get", side_effect=[{"current": {}}, falha]):
+                self.assertEqual(api.previsao(1.0, 2.0), {"current": {}, "ar": None})
 
 
 if __name__ == "__main__":

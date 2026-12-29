@@ -30,13 +30,57 @@ DETALHES = (
     ),
     (
         "Vento",
-        "Velocidade do vento a 10 metros do solo.",
-        lambda d: cfg.fmt_vento(d["current"]["wind_speed_10m"]),
+        "Velocidade a 10 metros do solo e a direção de onde o vento vem "
+        "(N norte, L leste, S sul, O oeste).",
+        lambda d: modelo.texto_vento(d, cfg.fmt_vento),
+    ),
+    (
+        "Rajadas",
+        "Picos de vento na última hora, a 10 metros do solo.",
+        lambda d: modelo.texto_rajadas(d, cfg.fmt_vento),
     ),
     (
         "Chance de chuva hoje",
         "Maior probabilidade de chuva em qualquer momento do dia de hoje.",
         lambda d: f'{modelo.dias(d)[0]["chuva"]}%',
+    ),
+    (
+        "Índice UV agora",
+        "Radiação ultravioleta, na escala da OMS. A partir de 3, proteja a pele.",
+        modelo.texto_uv_agora,
+    ),
+    (
+        "UV máximo hoje",
+        "Maior índice ultravioleta previsto para hoje, na escala da OMS.",
+        modelo.texto_uv_maximo,
+    ),
+    (
+        "Nascer · pôr do sol",
+        "Horários de hoje, no fuso da cidade.",
+        modelo.texto_sol,
+    ),
+    (
+        "Ponto de orvalho",
+        "Temperatura em que o ar condensa. Acima de uns 20 °C o tempo fica abafado.",
+        lambda d: modelo.texto_orvalho(d, cfg.fmt_temp),
+    ),
+    (
+        "Visibilidade",
+        "Distância a que se enxerga. Cai com neblina, chuva forte ou fumaça.",
+        modelo.texto_visibilidade,
+    ),
+    (
+        "Qualidade do ar",
+        "Escala brasileira IQAr (MMA, Conama 506/2024): 0–40 boa, 41–80 moderada, 81–120 ruim, "
+        "121–200 muito ruim, acima de 200 péssima.\n"
+        "Parcial: considera só as partículas MP2,5 e MP10, média das últimas 24 h.\n"
+        "Estimativa do modelo CAMS, não é medição de estação.",
+        modelo.texto_qualidade_ar,
+    ),
+    (
+        "MP2,5 · MP10 (µg/m³)",
+        "Partículas inaláveis no ar, média das últimas 24 h (estimativa do modelo CAMS).",
+        modelo.texto_particulas,
     ),
 )
 
