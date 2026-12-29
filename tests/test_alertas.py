@@ -14,9 +14,12 @@ def previsao(chuva_mm, atraso_min=45):
 
 class TestTextoChuva(unittest.TestCase):
     def test_textos(self):
-        self.assertEqual(
-            alertas.texto_chuva(None, "2 horas"), "Sem chuva prevista nos próximos 2 horas"
-        )
+        for janela, texto in (
+            ("30 minutos", "nos próximos 30 minutos"),
+            ("1 hora", "na próxima hora"),
+            ("2 horas", "nas próximas 2 horas"),
+        ):
+            self.assertEqual(alertas.texto_chuva(None, janela), f"Sem chuva prevista {texto}")
         self.assertEqual(alertas.texto_chuva(0, "2 horas"), "Chovendo agora")
         self.assertEqual(
             alertas.texto_chuva(30, "2 horas"), "Chuva prevista em cerca de 30 min"
