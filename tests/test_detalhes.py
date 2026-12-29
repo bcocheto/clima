@@ -45,6 +45,16 @@ class TestConversoes(unittest.TestCase):
             self.assertEqual(modelo.texto_visibilidade({"current": {"visibility": metros}}), texto)
 
 
+class TestSolPolar(unittest.TestCase):
+    def sol(self, nascer, por):
+        return modelo.texto_sol({"daily": {"sunrise": [nascer], "sunset": [por]}})
+
+    def test_nascer_igual_ao_por_nao_e_horario(self):
+        # resposta real da Open-Meteo para Longyearbyen na noite polar
+        self.assertEqual(self.sol("2026-12-29T00:00", "2026-12-29T00:00"), "não há hoje")
+        self.assertEqual(self.sol("2026-06-29T00:00", "2026-06-30T00:00"), "não há hoje")
+
+
 class TestQualidadeDoAr(unittest.TestCase):
     def dados(self, **kw):
         return {"current": {"time": "2026-03-02T12:15"}, "ar": ar(**kw)}

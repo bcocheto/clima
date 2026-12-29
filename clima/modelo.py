@@ -130,6 +130,8 @@ def texto_sol(dados):
     nascer, por = _hoje(dados, "sunrise"), _hoje(dados, "sunset")
     if not nascer or not por:
         return INDISPONIVEL
+    if nascer[11:16] == por[11:16]:  # dia ou noite polar: a Open-Meteo manda 00:00 nos dois
+        return "não há hoje"
     return f"{nascer[11:16]} · {por[11:16]}"
 
 
