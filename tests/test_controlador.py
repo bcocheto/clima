@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import isolamento  # noqa: F401
 from clima import controlador
 from clima.store import Store, chave
 

@@ -1,6 +1,7 @@
 import unittest
 from datetime import date
 
+import isolamento  # noqa: F401
 from clima import painel_oficiais as p
 
 DIA = date(2026, 12, 29)

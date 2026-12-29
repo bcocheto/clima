@@ -2,6 +2,7 @@ import unittest
 from datetime import date, datetime, timezone
 from unittest import mock
 
+import isolamento  # noqa: F401
 from clima import fontes, observacao
 
 AVISO = {

@@ -3,6 +3,7 @@ import sys
 import unittest
 from unittest import mock
 
+import isolamento  # noqa: F401
 from clima import localizacao as l
 
 # respostas reais do Nominatim (/reverse, jsonv2, zoom=10), recortadas
