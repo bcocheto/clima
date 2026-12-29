@@ -58,8 +58,8 @@ def chuva_em_minutos(dados, limiar_mm=0.1, janela_min=120):
             break
         if (mm or 0) >= limiar_mm:
             minutos = int(max(0, delta - 15))
-            if minutos == 0 and dados.get("ajuste", {}).get("chovendo") is False:
-                continue  # o modelo diz que chove agora, mas o consenso/radar/METAR dizem que não
+            if minutos == 0 and "ajuste" in dados and dados["ajuste"].get("chovendo") is not True:
+                continue  # o modelo diz que chove agora, mas o consenso não confirma (ou venceu)
             return minutos
     return None
 

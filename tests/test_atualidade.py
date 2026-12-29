@@ -48,7 +48,30 @@ class TestLer(unittest.TestCase):
         self.assertEqual(p.dados["current"]["time"], "2026-12-29T14:30")
         self.assertIsNone(modelo.chuva_em_minutos(p.dados))
         self.assertEqual(modelo.horas_seguintes(p.dados)[0][0], "14:00")
-        self.assertEqual(p.dados["ajuste"], {"fontes": ["METAR"]})
+
+    def chuva_apos(self, chovendo, minutos):
+        """O modelo põe chuva em todos os passos; o consenso da coleta disse `chovendo`."""
+        d = previsao()
+        d["minutely_15"] = {"time": [f"2026-12-29T{h}:{m:02d}" for h in (14, 15, 16)
+                                     for m in (0, 15, 30, 45)], "precipitation": [1.0] * 12}
+        d["ajuste"] = {"chovendo": chovendo, "fontes": ["METAR"]}
+        p = a.ler(d, T0, T0 + minutos * 60)
+        return modelo.chuva_em_minutos(p.dados), p.dados["ajuste"].get("chovendo")
+
+    def test_consenso_vale_enquanto_a_previsao_vale_como_agora(self):
+        for minutos in (20, 50, 60):
+            with self.subTest(minutos=minutos):
+                seco, chovendo = self.chuva_apos(False, minutos)
+                self.assertNotEqual(seco, 0)
+                self.assertIs(chovendo, False)
+                self.assertEqual(self.chuva_apos(True, minutos), (0, True))
+
+    def test_sem_consenso_valido_nao_afirma_que_chove_agora(self):
+        for chovendo in (False, True):
+            with self.subTest(chovendo=chovendo):
+                minutos, consenso = self.chuva_apos(chovendo, 61)
+                self.assertNotEqual(minutos, 0)
+                self.assertIsNone(consenso)
 
     def test_dias_que_passaram_saem_de_todas_as_colunas(self):
         d = previsao()
