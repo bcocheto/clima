@@ -11,7 +11,7 @@ jobs:
   testes:
     name: Testes e metadados
     runs-on: ubuntu-latest
-    # O app pede libadwaita 1.6+; o Ubuntu 24.04 do runner traz a 1.5.
+    # Imagem fixa: o app pede libadwaita 1.6+ e esta é a versão usada no desenvolvimento.
     container: ubuntu:26.04
     env:
       DEBIAN_FRONTEND: noninteractive

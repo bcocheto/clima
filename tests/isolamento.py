@@ -1,6 +1,8 @@
 """Aponta configuração e cache para uma pasta temporária antes de o app ser importado.
 
-`clima.config` cria o `cfg` global na importação; por isso todo teste importa este módulo primeiro.
+`clima.config` cria o `cfg` global na importação. No `make test`, o discover carrega os arquivos em
+ordem alfabética e `test_api` importa este módulo antes de qualquer outro tocar em `clima.config`.
+Teste novo que use o app deve importá-lo também, antes de `clima`.
 """
 import atexit
 import os
