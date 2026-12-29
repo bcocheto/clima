@@ -109,6 +109,23 @@ class TestApp(unittest.TestCase):
         self.assertEqual(self.valores, {"segundo_plano": True, "iniciar_sessao": False})
         self.a.release.assert_not_called()
 
+    def test_autostart_de_outra_instalacao_tem_mensagem_propria(self):
+        casos = ((True, False, "Outra instalação do Clima já cuida do início com a sessão"),
+                 (False, False, "Não foi possível iniciar com a sessão"),
+                 (True, True, "Não foi possível iniciar com a sessão"))  # no Flatpak vale o portal
+        for de_outra, flatpak, esperado in casos:
+            with self.subTest(de_outra=de_outra, flatpak=flatpak), \
+                    mock.patch.object(app, "Janela", mock.Mock), \
+                    mock.patch.object(segundo_plano, "no_flatpak", return_value=flatpak), \
+                    mock.patch.object(segundo_plano, "autostart_de_outra_instalacao",
+                                      return_value=de_outra):
+                self.valores["iniciar_sessao"], self.a._pedido = True, (True, False)
+                win = mock.Mock()
+                self.a.get_windows.return_value = [win]
+                self.acertar()
+                self.responder(True, False)
+                win.segundo_plano_recusado.assert_called_once_with(esperado)
+
     def test_resposta_atrasada_e_ignorada(self):
         self.acertar()
         antiga = segundo_plano.pedir.call_args.args[2]
