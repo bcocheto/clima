@@ -5,6 +5,14 @@ As funções sem widget (`por_data`, `celula`, `texto_rodape`, `dica_*`) são pu
 from gi.repository import Gtk
 
 from . import modelo
+from .acessibilidade import (
+    anunciar,
+    detalhe_aviso,
+    frase_aviso,
+    frase_fonte,
+    nomear,
+    resumo_avisos,
+)
 from .blocos import limpar, rotulo
 from .codigos import descrever
 from .config import cfg
@@ -19,12 +27,18 @@ class SecaoAvisos(Gtk.Box):
         self.append(rotulo("Avisos oficiais · INMET", ["clima-secao"]))
         self._lista = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.append(self._lista)
+        self._mostrado = ()  # o que está na tela; () = nada ainda
 
     def mostrar(self, ativo, avisos):
         """`avisos`: lista, None enquanto carrega ou False se a consulta falhou."""
         self.set_visible(ativo)
         if not ativo:
             return
+        # recriar os cartões sem necessidade tiraria o foco e fecharia o aviso aberto
+        atual = list(avisos) if isinstance(avisos, list) else avisos
+        if atual == self._mostrado:
+            return
+        self._mostrado = atual
         limpar(self._lista)
         if avisos is None:
             self._lista.append(_card_simples("Consultando avisos do INMET…"))
@@ -32,11 +46,13 @@ class SecaoAvisos(Gtk.Box):
             self._lista.append(
                 _card_simples("Não foi possível consultar os avisos do INMET agora.")
             )
+            anunciar(self, "Não foi possível consultar os avisos do INMET agora.")
         elif not avisos:
             self._lista.append(_card_simples("Nenhum aviso oficial ativo para esta cidade."))
         else:
             for a in avisos:
                 self._lista.append(_card_aviso(a))
+            anunciar(self, resumo_avisos(avisos))
 
 
 def _card_simples(texto):
@@ -62,6 +78,12 @@ def _card_aviso(a):
     corpo.append(rotulo("Fonte: INMET", ["clima-meta"], margin_top=4))
 
     exp = Gtk.Expander(label_widget=cab, child=corpo)
+    nomear(exp, frase_aviso(a))  # a severidade em palavras, e não só na cor
+    # o corpo não recebe foco: ao abrir, ele é lido
+    exp.connect(
+        "notify::expanded",
+        lambda e, _p: e.get_expanded() and anunciar(e, detalhe_aviso(a)),
+    )
     card = Gtk.Box(css_classes=["clima-card", "clima-alerta", classe])
     card.append(exp)
     exp.set_hexpand(True)
@@ -120,6 +142,8 @@ class SecaoFontes(Gtk.Box):
         self._rodape = rotulo(classes=["clima-meta"], wrap=True)
         card.append(self._rodape)
         self.append(card)
+        self._mostrado = None
+        self._celulas = {}  # (linha, coluna) -> célula que recebe foco
 
     def mostrar(self, ativo, d, oficiais):
         """`d`: previsão da Open-Meteo; `oficiais`: {"inmet", "cptec"} da cidade."""
@@ -128,25 +152,43 @@ class SecaoFontes(Gtk.Box):
             return
         om = {x["data"]: x for x in modelo.dias(d)}
         datas = sorted(om)[:4]
+        nomes_dias = [modelo.nome_dia(j, dt) for j, dt in enumerate(datas)]
+        linhas = [
+            (nome, [celula(dados_fonte, dt, dica) for dt in datas])
+            for nome, dados_fonte, dica in (
+                ("Open-Meteo", om, dica_open_meteo),
+                ("INMET", por_data(oficiais.get("inmet")), dica_inmet),
+                ("CPTEC/INPE", por_data(oficiais.get("cptec")), dica_cptec),
+            )
+        ]
+        self._rodape.set_label(texto_rodape(oficiais.get("inmet")))
+        if (nomes_dias, linhas) == self._mostrado:  # nada mudou: não mexe no foco
+            return
+        self._mostrado = (nomes_dias, linhas)
+
+        focada = next((pos for pos, cel in self._celulas.items() if cel.has_focus()), None)
         limpar(self._grade)
+        self._celulas = {}
 
         self._grade.attach(rotulo("Fonte", ["clima-meta"]), 0, 0, 1, 1)
-        for j, dt in enumerate(datas, start=1):
-            r = rotulo(modelo.nome_dia(j - 1, dt), ["clima-meta"])
+        for j, dia in enumerate(nomes_dias, start=1):
+            r = rotulo(dia, ["clima-meta"])
             r.set_halign(Gtk.Align.CENTER)
             self._grade.attach(r, j, 0, 1, 1)
 
-        linhas = (
-            ("Open-Meteo", om, dica_open_meteo),
-            ("INMET", por_data(oficiais.get("inmet")), dica_inmet),
-            ("CPTEC/INPE", por_data(oficiais.get("cptec")), dica_cptec),
-        )
-        for i, (nome, dados_fonte, dica) in enumerate(linhas, start=1):
+        for i, (nome, celulas) in enumerate(linhas, start=1):
             self._grade.attach(rotulo(nome, ["heading"]), 0, i, 1, 1)
-            for j, dt in enumerate(datas, start=1):
-                texto, tip = celula(dados_fonte, dt, dica)
-                cel = rotulo(texto, ["clima-valor"], tooltip_text=tip)
-                cel.set_halign(Gtk.Align.CENTER)
+            for j, (dia, (texto, tip)) in enumerate(zip(nomes_dias, celulas), start=1):
+                # GtkLabel e GtkBox não param o Tab em si mesmos; o GtkOverlay para
+                cel = Gtk.Overlay(
+                    halign=Gtk.Align.CENTER, tooltip_text=tip, focusable=True,
+                    css_classes=["clima-foco"], accessible_role=Gtk.AccessibleRole.GROUP,
+                    child=rotulo(
+                        texto, ["clima-valor"], accessible_role=Gtk.AccessibleRole.PRESENTATION
+                    ),
+                )
+                nomear(cel, frase_fonte(nome, dia, texto), tip)
                 self._grade.attach(cel, j, i, 1, 1)
-
-        self._rodape.set_label(texto_rodape(oficiais.get("inmet")))
+                self._celulas[i, j] = cel
+        if focada in self._celulas:
+            self._celulas[focada].grab_focus()

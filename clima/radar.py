@@ -20,6 +20,7 @@ gi.require_version("Pango", "1.0")
 
 from gi.repository import Adw, Gdk, GdkPixbuf, GLib, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
+from .acessibilidade import anunciar, descricao_radar, frase_quadro, nomear  # noqa: E402
 from .api import USER_AGENT  # noqa: E402
 
 RAINVIEWER = "https://api.rainviewer.com/public/weather-maps.json"
@@ -32,6 +33,7 @@ PAUSA_FINAL_MS = 1500  # respiro no quadro mais recente antes de recomeçar o lo
 ATUALIZAR_S = 600
 CACHE_MAX = 220  # texturas de 256x256 (~256 KB cada); cresce se as telas abertas pedirem mais
 FALHA_S = 60  # não repetir tile que falhou por um minuto
+PASSO_TECLADO_PX = 64  # quanto cada seta arrasta o mapa
 MOVIMENTO_REDUZIDO = "gtk-interface-reduced-motion"  # GtkSettings, desde o GTK 4.22
 
 _CACHE = OrderedDict()  # url -> Gdk.Texture, compartilhado entre o mini-radar e o diálogo
@@ -169,7 +171,12 @@ def eco_no_ponto(lat, lon):
 class RadarView(Gtk.Widget):
     def __init__(self, lat, lon, ao_mudar_quadro=None, interativo=True, altura=None, max_passados=None):
         # mini-radar: sem gestos (não briga com a rolagem da página), altura fixa, menos quadros
-        super().__init__(hexpand=True, vexpand=altura is None, overflow=Gtk.Overflow.HIDDEN)
+        # no mini quem tem foco e nome é o cartão em volta; o mapa dele some para o leitor de tela
+        super().__init__(
+            hexpand=True, vexpand=altura is None, overflow=Gtk.Overflow.HIDDEN,
+            focusable=interativo,
+            accessible_role=Gtk.AccessibleRole.IMG if interativo else Gtk.AccessibleRole.PRESENTATION,
+        )
         self.lat, self.lon = lat, lon
         self.altura = altura
         self.max_passados = max_passados
@@ -201,6 +208,10 @@ class RadarView(Gtk.Widget):
                 "scroll", lambda _c, _dx, dy: (self.mudar_zoom(-1 if dy > 0 else 1), True)[1]
             )
             self.add_controller(rolagem)
+            teclado = Gtk.EventControllerKey()
+            teclado.connect("key-pressed", self._ao_teclar)
+            self.add_controller(teclado)
+            self.add_css_class("clima-foco")
         # só gasta CPU/rede enquanto está na tela
         self.connect("map", lambda *_: self._ao_aparecer())
         self.connect("unmap", lambda *_: self._ao_sumir())
@@ -384,6 +395,35 @@ class RadarView(Gtk.Widget):
         self.queue_draw()
         self._prefetch_todos()
 
+    def _ao_teclar(self, _ctl, tecla, _codigo, estado):
+        """Equivalente por teclado do arrasto, da rolagem e do botão de centralizar."""
+        if estado & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK):
+            return False
+        passo = PASSO_TECLADO_PX
+        mover = {
+            Gdk.KEY_Left: (-passo, 0), Gdk.KEY_Right: (passo, 0),
+            Gdk.KEY_Up: (0, -passo), Gdk.KEY_Down: (0, passo),
+        }.get(tecla)
+        if mover:
+            self.cx, self.cy = self.cx + mover[0], self.cy + mover[1]
+            self.queue_draw()
+        elif tecla in (Gdk.KEY_plus, Gdk.KEY_equal, Gdk.KEY_KP_Add):
+            self.mudar_zoom(1)
+        elif tecla in (Gdk.KEY_minus, Gdk.KEY_KP_Subtract):
+            self.mudar_zoom(-1)
+        elif tecla == Gdk.KEY_Home:
+            self.centralizar()
+        else:
+            return False
+        return True
+
+    def hora_observada(self):
+        """Horário "HH:MM" do último quadro medido, ou None se não há."""
+        if not self.quadros:
+            return None
+        ts, _, previsto = self.quadros[indice_observado(self.quadros)]
+        return None if previsto else hora_do_quadro(ts)
+
     def _ao_arrastar(self, _g, dx, dy):
         if self._arraste:
             self.cx, self.cy = self._arraste[0] - dx, self._arraste[1] - dy
@@ -509,7 +549,8 @@ def hora_do_quadro(ts):
 
 
 class DialogoRadar(Adw.Dialog):
-    def __init__(self, cidade):
+    def __init__(self, cidade, chovendo=None):
+        self._chovendo = chovendo
         super().__init__(
             title=f'Radar · {cidade["nome"]}', content_width=900, content_height=640
         )
@@ -520,11 +561,16 @@ class DialogoRadar(Adw.Dialog):
             width_chars=14, xalign=0, css_classes=["numeric", "clima-meta"]
         )
         self.radar = RadarView(cidade["lat"], cidade["lon"], self._quadro_mudou)
+        nomear(
+            self.radar, f'Mapa do radar de {cidade["nome"]}',
+            "Setas movem o mapa, mais e menos mudam o zoom, Home centraliza na cidade.",
+        )
         self.escala = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 1, 1)
         self.escala.set_hexpand(True)
         self.escala.set_draw_value(False)
         self.escala.set_sensitive(False)
         self.escala.connect("change-value", self._ao_escala)
+        nomear(self.escala, "Horário do radar")
         self.play = Gtk.ToggleButton(
             icon_name="media-playback-start-symbolic", tooltip_text="Animar",
             css_classes=["flat", "circular"], sensitive=False,
@@ -556,6 +602,8 @@ class DialogoRadar(Adw.Dialog):
         self.pilha.add_named(corpo, "radar")
         tv.set_content(self.pilha)
         self.set_child(tv)
+        # antes de o diálogo estar na tela o anúncio se perderia
+        self.connect("map", lambda *_: self.radar.quadros or anunciar(self, "Carregando radar"))
         self.radar.carregar(self._pronto, self._erro)
 
     def _pronto(self):
@@ -567,15 +615,21 @@ class DialogoRadar(Adw.Dialog):
         self.escala.set_sensitive(True)
         self.play.set_sensitive(True)
         self.pilha.set_visible_child_name("radar")
+        descricao = descricao_radar(self.radar.hora_observada(), self._chovendo)
+        anunciar(self, f"Radar carregado. {descricao}")
 
     def _erro(self, e):
         self.estado.set_title("Radar indisponível")
         self.estado.set_description(f"Não foi possível carregar o radar ({e}).")
         self.estado.set_icon_name("network-error-symbolic")
+        anunciar(self, f"Radar indisponível. Não foi possível carregar o radar ({e}).")
 
     def _quadro_mudou(self, i, n, ts, previsto):
         self.escala.set_value(i)
         self.rotulo_hora.set_label(hora_do_quadro(ts) + (" · previsão" if previsto else ""))
+        self.escala.update_property(
+            [Gtk.AccessibleProperty.VALUE_TEXT], [frase_quadro(hora_do_quadro(ts), previsto)]
+        )
 
     def _ao_escala(self, _s, _tipo, valor):
         self.radar.ir_para(round(valor))
@@ -592,30 +646,43 @@ class MiniRadar(Gtk.Overlay):
     """Radar compacto e sempre animado para a tela principal; clique abre o diálogo completo."""
 
     def __init__(self, abrir_dialogo):
-        super().__init__(css_classes=["clima-radar-card"], overflow=Gtk.Overflow.HIDDEN)
+        super().__init__(
+            css_classes=["clima-radar-card", "clima-foco"], overflow=Gtk.Overflow.HIDDEN,
+            focusable=True, accessible_role=Gtk.AccessibleRole.BUTTON,
+        )
         self.abrir_dialogo = abrir_dialogo
         self.cidade = None
         self._ok = False
+        self._falhou = False
+        self._chovendo = None  # segundo o consenso das fontes; None = sem informação
+        self._lido = None  # último (nome, descrição) entregues ao leitor de tela
         self.radar = RadarView(
             0, 0, self._quadro_mudou, interativo=False, altura=200, max_passados=6
         )
         self.set_child(self.radar)
+        mudo = Gtk.AccessibleRole.PRESENTATION  # o nome e a descrição do cartão dizem tudo
         self.pilula = Gtk.Label(
-            css_classes=["clima-radar-pilula", "numeric"], halign=Gtk.Align.START,
+            accessible_role=mudo, css_classes=["clima-radar-pilula", "numeric"],
+            halign=Gtk.Align.START,
             valign=Gtk.Align.END, margin_start=10, margin_bottom=10,
         )
         self.add_overlay(self.pilula)
         self.add_overlay(Gtk.Image(
             icon_name="view-fullscreen-symbolic", css_classes=["clima-radar-pilula"],
+            accessible_role=mudo,
             halign=Gtk.Align.END, valign=Gtk.Align.START, margin_end=10, margin_top=10,
         ))
         self.estado = Gtk.Label(
-            css_classes=["clima-radar-pilula"], halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER,
+            accessible_role=mudo, css_classes=["clima-radar-pilula"],
+            halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER,
         )
         self.add_overlay(self.estado)
         clique = Gtk.GestureClick()
         clique.connect("released", self._ao_clicar)
         self.add_controller(clique)
+        teclado = Gtk.EventControllerKey()
+        teclado.connect("key-pressed", self._ao_teclar)
+        self.add_controller(teclado)
         self.set_cursor(Gdk.Cursor.new_from_name("pointer"))
         self.set_tooltip_text("Radar de chuva — clique para abrir em tela cheia")
         self._mostrar_estado("Carregando radar…")
@@ -624,15 +691,33 @@ class MiniRadar(Gtk.Overlay):
         self.estado.set_label(texto or "")
         self.estado.set_visible(bool(texto))
         self.pilula.set_visible(not texto)
+        self._descrever()
 
-    def definir_cidade(self, cidade):
-        self.cidade = cidade
+    def _descrever(self):
+        """Só repassa quando muda: a animação troca de quadro várias vezes por segundo."""
+        cidade = f' em {self.cidade["nome"]}' if self.cidade else ""
+        estado = self.estado.get_label() if self.estado.get_visible() else None
+        # carregando, o cartão ainda não oferece ação nenhuma
+        acao = ", tentar de novo" if self._falhou else ", abrir em tela cheia" if self._ok else ""
+        lido = (
+            f"Radar de chuva{cidade}{acao}",
+            descricao_radar(self.radar.hora_observada(), self._chovendo, estado),
+        )
+        if lido != self._lido:
+            self._lido = lido
+            nomear(self, *lido)
+
+    def definir_cidade(self, cidade, chovendo=None):
+        self.cidade, self._chovendo = cidade, chovendo
         self.radar.definir_cidade(cidade["lat"], cidade["lon"])
         if not self.radar.quadros and not self._ok:
             self._carregar()
+        self._descrever()
 
     def _carregar(self):
+        self._falhou = False
         self._mostrar_estado("Carregando radar…")
+        anunciar(self, "Carregando radar")
         self.radar.carregar(self._pronto, self._erro)
 
     def _pronto(self):
@@ -640,8 +725,9 @@ class MiniRadar(Gtk.Overlay):
         self._mostrar_estado(None if self._ok else "Radar sem dados")
 
     def _erro(self, _e):
-        self._ok = False
+        self._ok, self._falhou = False, True
         self._mostrar_estado("Radar indisponível · clique para tentar de novo")
+        anunciar(self, "Radar indisponível. Ative o radar para tentar de novo.")
 
     def _quadro_mudou(self, _i, _n, ts, previsto):
         self.pilula.set_label(
@@ -650,9 +736,16 @@ class MiniRadar(Gtk.Overlay):
         self.pilula.set_css_classes(
             ["clima-radar-pilula", "numeric"] + (["previsao"] if previsto else [])
         )
+        self._descrever()
+
+    def _ao_teclar(self, _ctl, tecla, _codigo, _estado):
+        if tecla not in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space):
+            return False
+        self._ao_clicar()
+        return True
 
     def _ao_clicar(self, *_):
         if not self._ok:
             self._carregar()
         elif self.cidade:
-            self.abrir_dialogo(self.cidade)
+            self.abrir_dialogo(self.cidade, self._chovendo)

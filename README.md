@@ -38,6 +38,7 @@ Clima agora, próximas 24 horas, 7 dias, várias cidades — e, no Brasil, aviso
 | 📴 | **Sem conexão** | Abre com a última previsão gravada, diz de quando ela é e atualiza em seguida |
 | ⚙️ | **Preferências** | °C/°F, km/h, mph ou m/s, antecedência do alerta, intervalo de atualização e fontes oficiais |
 | 🎨 | **Visual do Gavetta** | Cards translúcidos, cantos arredondados e chips em pílula, como no [Gavetta](https://github.com/bcocheto/gavetta) e na [Cadência](https://github.com/bcocheto/cadencia) |
+| ♿ | **Acessibilidade** | Navegação por teclado e textos para leitor de tela, inclusive no gráfico (setas ouvem hora a hora) e no radar (setas, `+`, `-` e Home) |
 | 🌗 | **Cores do sistema** | Segue o tema claro/escuro e a cor de destaque do GNOME |
 
 ## 📸 Capturas

@@ -8,8 +8,9 @@ gi.require_version("Graphene", "1.0")
 gi.require_version("Gsk", "4.0")
 gi.require_version("Pango", "1.0")
 
-from gi.repository import Adw, Graphene, Gsk, Gtk, Pango  # noqa: E402
+from gi.repository import Adw, Gdk, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
+from .acessibilidade import anunciar, frase_hora, nomear, resumo_horas  # noqa: E402
 from .codigos import descrever  # noqa: E402
 from .config import cfg  # noqa: E402
 
@@ -20,7 +21,10 @@ class Grafico(Gtk.Widget):
     ALTURA = 170
 
     def __init__(self):
-        super().__init__(hexpand=True, has_tooltip=True)
+        super().__init__(
+            hexpand=True, has_tooltip=True, focusable=True, css_classes=["clima-foco"],
+            accessible_role=Gtk.AccessibleRole.IMG,
+        )
         self.horas = []  # [(HH:MM, temperatura, prob. chuva %, código do tempo)]
         self.hover = None
         mov = Gtk.EventControllerMotion()
@@ -28,11 +32,24 @@ class Grafico(Gtk.Widget):
         mov.connect("leave", self._ao_sair)
         self.add_controller(mov)
         self.connect("query-tooltip", self._dica)
+        teclado = Gtk.EventControllerKey()
+        teclado.connect("key-pressed", self._ao_teclar)
+        self.add_controller(teclado)
+        foco = Gtk.EventControllerFocus()
+        foco.connect("leave", self._ao_sair)
+        self.add_controller(foco)
 
     def set_horas(self, horas):
         self.horas = horas
-        self.hover = None
+        # uma atualização em segundo plano não tira do lugar quem está navegando pelas horas
+        if not (self.has_focus() and self.hover is not None and self.hover < len(horas)):
+            self.hover = None
         self.queue_draw()
+        nomear(
+            self,
+            f"Gráfico das próximas {len(horas)} horas",
+            resumo_horas(horas, cfg.fmt_temp) + " Use as setas para ouvir hora a hora.",
+        )
 
     # ---------- geometria ----------
     def _indice(self, x):
@@ -63,6 +80,30 @@ class Grafico(Gtk.Widget):
     def _ao_sair(self, _ctl):
         self.hover = None
         self.queue_draw()
+
+    def _ao_teclar(self, _ctl, tecla, _codigo, estado):
+        n = len(self.horas)
+        if not n or estado & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK):
+            return False
+        atual = self.hover
+        if tecla == Gdk.KEY_Escape and atual is not None:
+            self.hover = None
+            self.queue_draw()
+            return True
+        destino = {
+            Gdk.KEY_Left: 0 if atual is None else max(0, atual - 1),
+            Gdk.KEY_Right: 0 if atual is None else min(n - 1, atual + 1),
+            Gdk.KEY_Home: 0,
+            Gdk.KEY_End: n - 1,
+        }.get(tecla)
+        if destino is None:
+            return False
+        self.hover = destino
+        self.queue_draw()
+        hora, temp, prob, cod = self.horas[destino]
+        desc, _ = descrever(cod, dia=6 <= int(hora[:2]) < 18)
+        anunciar(self, frase_hora(hora, desc, cfg.fmt_temp(temp), prob))
+        return True
 
     def _dica(self, _w, _x, _y, _teclado, tooltip):
         if self.hover is None:

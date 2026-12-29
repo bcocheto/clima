@@ -26,6 +26,10 @@
 /* medição antiga demais para valer como "agora" */
 .clima-antigo { opacity: 0.55; }
 
+/* ── foco por teclado nos widgets que não o desenham sozinhos ── */
+.clima-foco:focus-visible { outline: 2px solid @accent_color; outline-offset: -2px; border-radius: 8px; }
+.clima-radar-card.clima-foco:focus-visible { border-radius: 14px; }
+
 /* ── cards ── */
 .clima-card {
     border-radius: 14px;

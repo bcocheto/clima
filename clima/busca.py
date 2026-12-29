@@ -1,6 +1,7 @@
 from gi.repository import Adw, Gio, GLib, Gtk
 
 from . import api, localizacao
+from .acessibilidade import anunciar, frase_resultados, nomear
 
 
 class DialogoBusca(Adw.Dialog):
@@ -23,6 +24,9 @@ class DialogoBusca(Adw.Dialog):
         )
         self.entrada = Gtk.SearchEntry(placeholder_text="Nome da cidade")
         self.entrada.connect("search-changed", self._ao_digitar)
+        nomear(self.entrada, "Nome da cidade")
+        # o campo consome o Esc; sem isto o diálogo não fecharia pelo teclado
+        self.entrada.connect("stop-search", lambda *_: self.close())
         box.append(self.entrada)
 
         self.btn_local = Gtk.Button(
@@ -39,6 +43,7 @@ class DialogoBusca(Adw.Dialog):
 
         self.lista = Gtk.ListBox(css_classes=["boxed-list"], selection_mode=Gtk.SelectionMode.NONE)
         self.lista.connect("row-activated", self._ao_ativar)
+        nomear(self.lista, "Resultados da busca")
         box.append(Gtk.ScrolledWindow(child=self.lista, vexpand=True))
         tv.set_content(box)
         self.set_child(tv)
@@ -59,6 +64,7 @@ class DialogoBusca(Adw.Dialog):
             self.status.set_label("")
             return False
         self.status.set_label("Buscando…")
+        anunciar(self, "Buscando…")
 
         import threading
 
@@ -90,6 +96,7 @@ class DialogoBusca(Adw.Dialog):
         self._localizando = cancelavel = Gio.Cancellable()
         self.btn_local.set_sensitive(False)
         self.status.set_label("Buscando sua localização…")
+        anunciar(self, "Buscando sua localização…")
 
         def terminar(cidade, erro):
             if cancelavel.is_cancelled():  # fechou o diálogo ou voltou a digitar
@@ -97,6 +104,7 @@ class DialogoBusca(Adw.Dialog):
             self._cancelar_localizacao()
             if erro:
                 self.status.set_label(str(erro))
+                anunciar(self, str(erro))
                 return
             self._ao_escolher(cidade)
             self.close()
@@ -135,8 +143,10 @@ class DialogoBusca(Adw.Dialog):
             )
         if erro:
             self.status.set_label(f"Falha na busca: {erro}")
+            anunciar(self, f"Falha na busca: {erro}")
         else:
             self.status.set_label("" if resultados else "Nenhuma cidade encontrada.")
+            anunciar(self, frase_resultados(len(resultados)))
 
     def _ao_ativar(self, _lista, row):
         self._ao_escolher(self._resultados[row.get_index()])

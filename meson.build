@@ -11,6 +11,7 @@ py.install_sources(
   files(
     'clima/__init__.py',
     'clima/__main__.py',
+    'clima/acessibilidade.py',
     'clima/alertas.py',
     'clima/api.py',
     'clima/app.py',
