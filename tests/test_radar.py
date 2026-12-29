@@ -65,6 +65,15 @@ class TestCache(unittest.TestCase):
         self.assertNotIn(0, radar._CACHE)
 
 
+class TestErroDoDialogo(unittest.TestCase):
+    def test_erro_com_sinais_de_marcacao(self):
+        falso = mock.Mock()
+        with mock.patch.object(radar, "anunciar") as anunciar:
+            radar.DialogoRadar._erro(falso, OSError("<urlopen error x>"))
+        self.assertIn("&lt;urlopen error x&gt;", falso.estado.set_description.call_args.args[0])
+        self.assertIn("<urlopen error x>", anunciar.call_args.args[1])
+
+
 class TestAnimacao(unittest.TestCase):
     def test_deve_animar(self):
         casos = [
