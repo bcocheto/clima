@@ -104,7 +104,9 @@ config + store ──► preferências e cidades salvas
 - `radar.py`: radar do RainViewer sobre mapa OSM, desenhado com GtkSnapshot.
 - `localizacao.py`: cidade onde você está (GeoClue e Nominatim).
 - `modelo.py`: horas, dias e chuva próxima a partir da resposta da API.
-- `janela.py` e `busca.py`: a interface; `grafico.py` desenha o gráfico com GtkSnapshot.
+- `controlador.py`: cache em memória, atualização periódica e notificações, sem depender da janela; `tarefas.py` roda as buscas em thread.
+- `alertas.py`: decide quando notificar chuva e avisos novos (funções puras).
+- `janela.py` e `busca.py`: a interface; `blocos.py` tem os blocos de dados, `painel_oficiais.py` os avisos e a comparação de fontes, e `grafico.py` desenha o gráfico com GtkSnapshot.
 - `estilo.css`: o visual, com as cores do tema do sistema.
 - `config.py`, `prefs.py` e `store.py`: preferências e cidades.
 

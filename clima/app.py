@@ -6,12 +6,14 @@ from gi.repository import Adw, Gdk, Gtk
 from . import APP_ID
 
 ICONES = Path(__file__).resolve().parent.parent / "data" / "icons"
+from .controlador import Controlador
 from .janela import Janela
 
 
 class App(Adw.Application):
     def __init__(self):
         super().__init__(application_id=APP_ID)
+        self.controlador = None
 
     def do_startup(self):
         Adw.Application.do_startup(self)
@@ -26,7 +28,10 @@ class App(Adw.Application):
         )
 
     def do_activate(self):
-        win = self.props.active_window or Janela(self)
+        if self.controlador is None:
+            self.controlador = Controlador(self.send_notification)
+            self.controlador.iniciar()
+        win = self.props.active_window or Janela(self, self.controlador)
         win.present()
 
 
