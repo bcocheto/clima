@@ -1,6 +1,7 @@
 """Preferências sem construir a janela: `self` falso e widgets substituídos."""
 import tempfile
 import unittest
+import weakref
 from pathlib import Path
 from unittest import mock
 
@@ -22,6 +23,16 @@ class TestOpcoes(unittest.TestCase):
                     self.assertEqual(Config(caminho).get(chave), valor, chave)
 
 
+class Dialogo:
+    """No lugar de `Preferencias`: `fraco` só aceita método de verdade."""
+
+    def __init__(self):
+        self.gravado = []
+
+    def _set(self, chave, valor):
+        self.gravado.append((chave, valor))
+
+
 class TestPreferencias(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -40,18 +51,26 @@ class TestPreferencias(unittest.TestCase):
 
     def test_combo_marca_o_valor_atual_e_grava_a_escolha(self):
         self.cfg.set("intervalo_min", 30)
-        dialogo = mock.Mock()
+        dialogo = Dialogo()
         linha = prefs.Preferencias._combo(dialogo, "t", "intervalo_min", prefs.INTERVALOS)
         linha.set_selected.assert_called_once_with(2)
         sinal, ao_selecionar = linha.connect.call_args.args
         self.assertEqual(sinal, "notify::selected")
         ao_selecionar(mock.Mock(get_selected=lambda: 0), None)
-        dialogo._set.assert_called_once_with("intervalo_min", 5)
+        self.assertEqual(dialogo.gravado, [("intervalo_min", 5)])
 
     def test_combo_com_valor_fora_da_lista_mostra_a_primeira_opcao(self):
         self.cfg.set("intervalo_min", 15)
-        linha = prefs.Preferencias._combo(mock.Mock(), "t", "intervalo_min", prefs.INTERVALOS)
+        linha = prefs.Preferencias._combo(Dialogo(), "t", "intervalo_min", prefs.INTERVALOS)
         linha.set_selected.assert_called_once_with(0)
+
+    def test_combo_nao_segura_o_dialogo_fechado(self):
+        dialogo = Dialogo()
+        ref = weakref.ref(dialogo)
+        linha = prefs.Preferencias._combo(dialogo, "t", "intervalo_min", prefs.INTERVALOS)
+        del dialogo
+        self.assertIsNone(ref())
+        linha.connect.call_args.args[1](mock.Mock(get_selected=lambda: 0), None)  # não quebra
 
 
 if __name__ == "__main__":

@@ -632,7 +632,8 @@ class DialogoRadar(Adw.Dialog):
 
     def _erro(self, e):
         self.estado.set_title("Radar indisponível")
-        self.estado.set_description(f"Não foi possível carregar o radar ({e}).")
+        erro = GLib.markup_escape_text(str(e))  # "<urlopen error ...>" quebraria a marcação
+        self.estado.set_description(f"Não foi possível carregar o radar ({erro}).")
         self.estado.set_icon_name("network-error-symbolic")
         anunciar(self, f"Radar indisponível. Não foi possível carregar o radar ({e}).")
 

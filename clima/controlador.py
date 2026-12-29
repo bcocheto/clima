@@ -92,7 +92,8 @@ class Controlador(GObject.Object):
         self._retentativa = None
         self._rodada += 1
         # sem passar por `buscar`: a falha continua na tela até uma busca dar certo
-        self._buscar([c for c in self.store.cidades if chave(c) in self.falhas], forcar=False)
+        # `forcar`: a que falhou logo depois de ter sido atualizada ficaria sem outra tentativa
+        self._buscar([c for c in self.store.cidades if chave(c) in self.falhas], forcar=True)
         return False
 
     def _cancelar_retentativa(self):
@@ -172,6 +173,11 @@ class Controlador(GObject.Object):
     def vencida(self, cidade):
         """True se já passou o intervalo de atualização (ou se não há previsão)."""
         return self._idade(chave(cidade)) >= cfg.get("intervalo_min") * 60
+
+    def prazo_do_agora(self):
+        """Segundos até a próxima previsão deixar de valer como "agora"; None se nenhuma vale."""
+        prazos = [atualidade.IDADE_MAX_AGORA_S - self._idade(k) for k in self.coletas]
+        return min((p for p in prazos if p >= 0), default=None)
 
     def _baixar(self, cidade, oficiais):
         return observacao.previsao_refinada(

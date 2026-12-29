@@ -123,6 +123,8 @@ class TestIdadeDosDetalhes(unittest.TestCase):
         self.assertEqual([c.args[1] for c in nomear.call_args_list], [
             "Índice UV ontem às 14:05: 5 moderado", "Índice UV ontem às 14:05: 5 moderado",
             "Índice UV agora: 5 moderado"])
+        self.assertEqual([c.args[0] for c in falso._cabecalho.set_label.call_args_list],
+                         ["Índice UV", "Índice UV agora"])
 
     def test_grade_repassa_a_data(self):
         bloco = mock.Mock()

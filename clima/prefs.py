@@ -1,5 +1,6 @@
 from gi.repository import Adw, GObject, Gtk
 
+from .blocos import fraco
 from .config import cfg
 
 TEMPERATURAS = [("C", "Celsius (°C)"), ("F", "Fahrenheit (°F)")]
@@ -15,6 +16,7 @@ class Preferencias(Adw.PreferencesDialog):
     def __init__(self, ao_mudar):
         super().__init__(title="Preferências")
         self._ao_mudar = ao_mudar
+        definir = fraco(self._set)  # os interruptores não podem segurar o diálogo já fechado
         pagina = Adw.PreferencesPage()
 
         unidades = Adw.PreferencesGroup(title="Unidades")
@@ -32,7 +34,7 @@ class Preferencias(Adw.PreferencesDialog):
             subtitle="Notificação do sistema",
             active=cfg.get("alertas"),
         )
-        ligado.connect("notify::active", lambda r, _p: self._set("alertas", r.get_active()))
+        ligado.connect("notify::active", lambda r, _p: definir("alertas", r.get_active()))
         alertas.add(ligado)
         for linha in (
             self._combo("Avisar com antecedência de", "antecedencia_min", ANTECEDENCIAS),
@@ -52,7 +54,7 @@ class Preferencias(Adw.PreferencesDialog):
             subtitle="INMET (avisos e previsão) e CPTEC/INPE",
             active=cfg.get("fontes_br"),
         )
-        br.connect("notify::active", lambda r, _p: self._set("fontes_br", r.get_active()))
+        br.connect("notify::active", lambda r, _p: definir("fontes_br", r.get_active()))
         oficiais.add(br)
         pagina.add(oficiais)
 
@@ -69,7 +71,7 @@ class Preferencias(Adw.PreferencesDialog):
         )
         self.sincronizar_segundo_plano()
         for linha, chave in ((self._segundo, "segundo_plano"), (self._iniciar, "iniciar_sessao")):
-            linha.connect("notify::active", lambda r, _p, k=chave: self._set(k, r.get_active()))
+            linha.connect("notify::active", lambda r, _p, k=chave: definir(k, r.get_active()))
             plano.add(linha)
         pagina.add(plano)
         self.add(pagina)
@@ -83,8 +85,9 @@ class Preferencias(Adw.PreferencesDialog):
         linha = Adw.ComboRow(title=titulo, model=Gtk.StringList.new([t for _, t in opcoes]))
         atual = cfg.get(chave)
         linha.set_selected(next((i for i, (v, _) in enumerate(opcoes) if v == atual), 0))
+        definir = fraco(self._set)
         linha.connect(
-            "notify::selected", lambda r, _p: self._set(chave, opcoes[r.get_selected()][0])
+            "notify::selected", lambda r, _p: definir(chave, opcoes[r.get_selected()][0])
         )
         return linha
 

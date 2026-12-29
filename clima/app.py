@@ -94,7 +94,10 @@ class App(Adw.Application):
             texto = "O sistema não permitiu rodar em segundo plano"
         elif desejado[1] and not inicia:
             cfg.set("iniciar_sessao", False)
-            texto = "Não foi possível iniciar com a sessão"
+            if not segundo_plano.no_flatpak() and segundo_plano.autostart_de_outra_instalacao():
+                texto = "Outra instalação do Clima já cuida do início com a sessão"
+            else:
+                texto = "Não foi possível iniciar com a sessão"
         else:
             return
         self._pedido = self._desejado()

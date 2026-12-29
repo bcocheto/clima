@@ -348,6 +348,34 @@ class TestNovaTentativa(Base):
         self.assertEqual([c.args[0] for c in self.rede.call_args_list], [LISBOA["lat"]])
         self.c.buscar.assert_not_called()
 
+    def test_falha_logo_depois_de_um_sucesso_tambem_e_refeita(self):
+        self.rede.side_effect = lambda *_: previsao()
+        self.c.buscar_todas()
+        self.rede.side_effect = OSError("sem rede")
+        self.c.buscar(self.sp, forcar=True)  # Atualizar, segundos depois
+        self.disparar()
+        self.assertEqual(self.agendadas(), [60, 120])
+
+    def test_atualizar_durante_o_recuo_nao_duplica_o_timer(self):
+        self.c.buscar_todas()
+        self.c.buscar(self.sp, forcar=True)
+        self.assertEqual(self.agendadas(), [60])
+        self.rede.side_effect = lambda *_: previsao()
+        self.c.buscar(self.sp, forcar=True)
+        self.glib.source_remove.assert_not_called()  # a outra cidade ainda espera a dela
+        self.c.buscar(self.lisboa, forcar=True)
+        self.glib.source_remove.assert_called_once_with(100)
+
+    def test_timer_que_dispara_durante_o_pedido_manual(self):
+        self.c.store.remover(self.lisboa)
+        self.c.buscar_todas()
+        self.trocar("threading.Thread", mock.Mock())  # a resposta do pedido ainda não chegou
+        self.c.buscar(self.sp, forcar=True)
+        self.disparar()
+        self.assertEqual(self.agendadas(), [60])
+        self.c._ao_falhar(self.sp, OSError("sem rede"))
+        self.assertEqual(self.agendadas(), [60, 120])
+
     def test_sucesso_cancela_e_recomeca_o_recuo(self):
         self.c.buscar_todas()
         self.disparar()
@@ -369,6 +397,16 @@ class TestNovaTentativa(Base):
         self.c.buscar_todas()
         self.c.remover(self.lisboa)
         self.glib.source_remove.assert_called_once_with(100)
+
+
+class TestPrazoDoAgora(Base):
+    def test_o_primeiro_a_vencer(self):
+        self.assertIsNone(self.c.prazo_do_agora())
+        self.trocar("time", mock.Mock(time=lambda: 10_000.0))
+        self.c.coletas = {"vencida": 6_000.0, "a": 7_000.0, "b": 9_000.0}
+        self.assertEqual(self.c.prazo_do_agora(), 600)
+        self.c.coletas = {"vencida": 6_000.0, "relógio atrasado": 20_000.0}
+        self.assertIsNone(self.c.prazo_do_agora())
 
 
 class TestOficiais(Base):
