@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  testes:
+    name: Testes e metadados
+    runs-on: ubuntu-latest
+    # O app pede libadwaita 1.6+; o Ubuntu 24.04 do runner traz a 1.5.
+    container: ubuntu:26.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Instalar dependências do sistema
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates git make \
+            python3 python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-geoclue-2.0 \
+            appstream desktop-file-utils
+
+      - uses: actions/checkout@v7
+
+      - name: Compilar os módulos
+        run: python3 -m py_compile clima/*.py
+
+      - name: Testes
+        run: make test
+
+      - name: Validar metadados AppStream
+        run: appstreamcli validate --no-net data/io.github.bcocheto.Clima.metainfo.xml
+
+      - name: Validar o arquivo .desktop
+        run: desktop-file-validate data/io.github.bcocheto.Clima.desktop
