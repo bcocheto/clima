@@ -1,6 +1,7 @@
 import unittest
 from unittest import mock
 
+import isolamento  # noqa: F401
 from clima import controlador, janela
 
 
@@ -14,7 +15,7 @@ class TestMudarConfig(unittest.TestCase):
             valores["fontes_br"] = False
             controlador.Controlador.ao_mudar_config(falso)
             controlador.Controlador.ao_mudar_config(falso)
-            falso.buscar_todas.assert_called_once_with()
+            falso.buscar_todas.assert_called_once_with(forcar=True)
 
     def test_janela_repassa_a_mudanca_ao_controlador(self):
         falsa = mock.Mock()
@@ -22,6 +23,7 @@ class TestMudarConfig(unittest.TestCase):
         falsa.controlador.cidade = None
         janela.Janela._ao_mudar_config(falsa)
         falsa.controlador.ao_mudar_config.assert_called_once_with()
+        falsa.get_application().acertar_segundo_plano.assert_called_once_with()
 
 
 if __name__ == "__main__":

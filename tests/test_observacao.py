@@ -2,6 +2,7 @@ import time
 import unittest
 from unittest import mock
 
+import isolamento  # noqa: F401
 from clima import observacao as o
 
 ATUAL = {

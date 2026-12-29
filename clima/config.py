@@ -11,6 +11,8 @@ PADRAO = {
     "antecedencia_min": 120,  # quão cedo avisar da chuva (30 | 60 | 120)
     "intervalo_min": 10,  # de quanto em quanto tempo atualizar (5 | 10 | 30)
     "fontes_br": True,  # avisos e previsões oficiais (INMET, CPTEC) para cidades no Brasil
+    "segundo_plano": False,  # continuar atualizando e avisando com a janela fechada
+    "iniciar_sessao": False,  # abrir sem janela ao entrar na sessão (só vale com o segundo plano)
 }
 
 _UNIDADE_VENTO = {"kmh": ("km/h", 1.0), "mph": ("mph", 0.621371), "ms": ("m/s", 1 / 3.6)}

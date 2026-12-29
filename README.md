@@ -34,6 +34,8 @@ Clima agora, próximas 24 horas, 7 dias, várias cidades — e, no Brasil, aviso
 | 🇧🇷 | **Avisos do INMET** | Alertas oficiais que cobrem a cidade, com severidade, riscos e o que fazer |
 | ⚖️ | **Comparar fontes** | Máxima e mínima lado a lado: Open-Meteo, INMET e CPTEC/INPE |
 | 🔔 | **Notificações** | Aviso de chuva nas próximas horas e de aviso novo do INMET |
+| 🌙 | **Segundo plano** | Opcional, desligado por padrão: continua atualizando e avisando com a janela fechada e pode iniciar com a sessão. Para encerrar, use Sair (Ctrl+Q) |
+| 📴 | **Sem conexão** | Abre com a última previsão gravada, diz de quando ela é e atualiza em seguida |
 | ⚙️ | **Preferências** | °C/°F, km/h, mph ou m/s, antecedência do alerta, intervalo de atualização e fontes oficiais |
 | 🎨 | **Visual do Gavetta** | Cards translúcidos, cantos arredondados e chips em pílula, como no [Gavetta](https://github.com/bcocheto/gavetta) e na [Cadência](https://github.com/bcocheto/cadencia) |
 | 🌗 | **Cores do sistema** | Segue o tema claro/escuro e a cor de destaque do GNOME |
@@ -62,7 +64,7 @@ python3 -m clima        # rodar direto
 make install            # opcional: atalho no menu, ícone e notificações
 ```
 
-`make uninstall` remove o atalho e os ícones. As cidades e as preferências ficam em `~/.config/clima/`.
+`make uninstall` remove o atalho e os ícones. As cidades e as preferências ficam em `~/.config/clima/`; a última previsão de cada cidade e o estado dos alertas, em `~/.cache/clima/` (pode apagar). "Iniciar com a sessão" cria `~/.config/autostart/io.github.bcocheto.Clima.desktop`: desligue a preferência antes de desinstalar.
 
 "Usar minha localização" precisa do GeoClue com introspecção (`gir1.2-geoclue-2.0` no Debian/Ubuntu); sem ele, o botão não aparece. O GNOME pode exigir o atalho do `make install` para liberar a localização.
 
@@ -104,7 +106,9 @@ config + store ──► preferências e cidades salvas
 - `radar.py`: radar do RainViewer sobre mapa OSM, desenhado com GtkSnapshot.
 - `localizacao.py`: cidade onde você está (GeoClue e Nominatim).
 - `modelo.py`: horas, dias e chuva próxima a partir da resposta da API.
-- `controlador.py`: cache em memória, atualização periódica e notificações, sem depender da janela; `tarefas.py` roda as buscas em thread.
+- `controlador.py`: dono dos dados; atualização periódica, buscas em thread e notificações, sem depender da janela, que só mostra o que ele tem.
+- `cache.py`: última previsão e estado dos alertas em disco; `atualidade.py`: até quando a previsão vale como "agora" (1 h).
+- `segundo_plano.py`: portal Background no Flatpak ou arquivo de autostart fora dele.
 - `alertas.py`: decide quando notificar chuva e avisos novos (funções puras).
 - `janela.py` e `busca.py`: a interface; `blocos.py` tem os blocos de dados, `painel_oficiais.py` os avisos e a comparação de fontes, e `grafico.py` desenha o gráfico com GtkSnapshot.
 - `estilo.css`: o visual, com as cores do tema do sistema.

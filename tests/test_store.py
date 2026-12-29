@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -33,6 +34,22 @@ class TestStore(unittest.TestCase):
             with self.subTest(conteudo=conteudo):
                 self.caminho.write_text(conteudo, encoding="utf-8")
                 self.assertEqual(Store(self.caminho).cidades, PADRAO)
+
+    def test_entradas_invalidas_sao_descartadas(self):
+        ruins = [
+            {"nome": "sem posição", "regiao": ""}, {**NATAL, "lat": "-5.79"}, {**NATAL, "lat": None},
+            {**NATAL, "lon": float("nan")}, {**NATAL, "lat": 91}, {**NATAL, "lon": True},
+            {**NATAL, "lat": 10**400}, {**NATAL, "nome": ""}, {"lat": 1, "lon": 2}, "texto", None,
+        ]
+        self.caminho.write_text(json.dumps([*ruins, NATAL]), encoding="utf-8")
+        self.assertEqual(Store(self.caminho).cidades, [NATAL])
+        self.caminho.write_text(json.dumps(ruins), encoding="utf-8")
+        self.assertEqual(Store(self.caminho).cidades, PADRAO)
+
+    def test_regiao_ausente_vira_texto_vazio(self):
+        self.caminho.write_text('[{"nome": "x", "lat": 1, "lon": 2, "ibge": 5}]', encoding="utf-8")
+        self.assertEqual(Store(self.caminho).cidades,
+                         [{"nome": "x", "lat": 1, "lon": 2, "ibge": 5, "regiao": ""}])
 
     def test_padrao_nao_e_mutado(self):
         s = Store(self.caminho)

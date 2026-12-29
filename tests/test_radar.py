@@ -2,6 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+import isolamento  # noqa: F401
 from clima import busca, radar
 
 

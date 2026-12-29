@@ -21,6 +21,23 @@ def _caminho_padrao():
     return pasta_config() / "cidades.json"
 
 
+def _numero(valor, limite):
+    return type(valor) in (int, float) and -limite <= valor <= limite  # NaN também reprova
+
+
+def _validar(entrada):
+    """A cidade pronta para uso, ou None se faltar nome ou posição (arquivo editado à mão)."""
+    if not isinstance(entrada, dict):
+        return None
+    nome = entrada.get("nome")
+    if not (isinstance(nome, str) and nome.strip()):
+        return None
+    if not (_numero(entrada.get("lat"), 90) and _numero(entrada.get("lon"), 180)):
+        return None
+    regiao = entrada.get("regiao")
+    return {**entrada, "regiao": regiao if isinstance(regiao, str) else ""}
+
+
 class Store:
     def __init__(self, caminho=None):
         self.caminho = Path(caminho) if caminho else _caminho_padrao()
@@ -29,8 +46,10 @@ class Store:
     def _ler(self):
         try:
             dados = json.loads(self.caminho.read_text(encoding="utf-8"))
-            if isinstance(dados, list) and dados:
-                return dados
+            if isinstance(dados, list):
+                cidades = [c for c in map(_validar, dados) if c]
+                if cidades:
+                    return cidades
         except (OSError, ValueError):
             pass
         return [dict(c) for c in PADRAO]

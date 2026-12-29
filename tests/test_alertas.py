@@ -1,5 +1,6 @@
 import unittest
 
+import isolamento  # noqa: F401
 from clima import alertas
 
 

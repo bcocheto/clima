@@ -1,21 +1,27 @@
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import isolamento  # noqa: F401
 from clima import controlador
+from clima.cache import Cache
 from clima.store import Store, chave
 
 SP = {"nome": "São Paulo", "regiao": "São Paulo, Brasil", "lat": -23.55, "lon": -46.64}
 LISBOA = {"nome": "Lisboa", "regiao": "Portugal", "lat": 38.72, "lon": -9.14}
-AVISO = {"id": 7, "titulo": "Chuvas Intensas", "severidade": "Perigo", "fim": "30/12 10:00"}
+AVISO = {"id": "7", "titulo": "Chuvas Intensas", "severidade": "Perigo", "fim": "30/12 10:00"}
 
 
 def previsao(mm=0.0):
     return {
         "current": {"time": "2026-12-29T12:00"},
+        "daily": {"time": ["2026-12-29", "2026-12-30"]},
+        "hourly": {"time": [f"2026-12-29T{h:02d}:00" for h in range(24)]
+                   + [f"2026-12-30T{h:02d}:00" for h in range(24)]},
         "minutely_15": {"time": ["2026-12-29T12:45"], "precipitation": [mm]},
     }
 
@@ -36,11 +42,17 @@ class Base(unittest.TestCase):
         self.trocar("main_thread", lambda fn, *a: fn(*a))
         self.trocar("threading.Thread", lambda target, daemon: mock.Mock(start=target))
         self.notificar = mock.Mock()
-        self.c = controlador.Controlador(self.notificar, store)
+        self.store, self.cache = store, Cache(Path(pasta.name) / "cache")
         self.sp, self.lisboa = store.cidades
+        self.c = self.novo()
         self.sinais = []
         self.c.connect("previsao", lambda _c, cid, d: self.sinais.append(("previsao", cid, d)))
         self.c.connect("oficiais", lambda _c, cid: self.sinais.append(("oficiais", cid)))
+        self.c.connect("falha", lambda _c, cid: self.sinais.append(("falha", cid)))
+
+    def novo(self):
+        """Outro controlador com os mesmos arquivos, como depois de reiniciar o app."""
+        return controlador.Controlador(self.notificar, self.store, self.cache)
 
     def trocar(self, alvo, novo):
         p = mock.patch(f"clima.controlador.{alvo}", novo)
@@ -99,15 +111,53 @@ class TestPrevisao(Base):
         self.assertEqual((self.c.dados, self.sinais), ({}, []))
         self.notificar.assert_not_called()
 
-    def test_busca_da_tela_guarda_sem_notificar(self):
-        d, ok, erro = previsao(2.0), mock.Mock(), mock.Mock()
-        self.trocar("em_thread", lambda trabalho, ok, erro: ok(trabalho()))
+    def test_busca_da_tela_segue_o_mesmo_caminho_da_periodica(self):
+        d = previsao(2.0)
         self.trocar("observacao.previsao_refinada", mock.Mock(return_value=d))
-        self.c.buscar(self.sp, ok, erro)
-        ok.assert_called_once_with(d)
+        self.c.buscar(self.sp)
         self.assertIs(self.c.dados[chave(self.sp)], d)
-        self.notificar.assert_not_called()
-        self.assertEqual(self.sinais, [])
+        self.assertEqual(self.sinais, [("previsao", self.sp, d)])
+        self.notificar.assert_called_once()
+
+    def test_cidade_recem_atualizada_nao_e_buscada_de_novo(self):
+        refinada = mock.Mock(side_effect=lambda *_: previsao())
+        self.trocar("observacao.previsao_refinada", refinada)
+        self.c.buscar(self.sp)  # a janela abriu
+        self.c.buscar_todas()  # e em seguida o controlador atualiza todas
+        self.assertEqual([c.args[0] for c in refinada.call_args_list], [SP["lat"], LISBOA["lat"]])
+        self.c.buscar(self.sp, forcar=True)
+        self.assertEqual(refinada.call_count, 3)
+
+    def test_relogio_atrasado_nao_trava_as_buscas(self):
+        self.c._ao_receber(self.sp, previsao())
+        self.c.coletas[chave(self.sp)] = time.time() + 86400
+        self.assertTrue(self.c.vencida(self.sp))
+        self.assertTrue(self.c._reservar(self.sp, forcar=False))
+
+    def test_cidade_em_curso_nao_e_buscada_em_paralelo(self):
+        self.assertTrue(self.c._reservar(self.sp, forcar=False))
+        self.assertFalse(self.c._reservar(self.sp, forcar=True))
+        self.c._ao_falhar(self.sp, OSError())
+        self.assertTrue(self.c._reservar(self.sp, forcar=False))
+
+    def test_preferencia_que_muda_durante_a_busca_refaz_a_busca(self):
+        self.c._reservar(self.sp, forcar=False)
+        self.valores["fontes_br"] = False
+        refinada = mock.Mock(return_value=previsao())
+        self.trocar("observacao.previsao_refinada", refinada)
+        self.c._ao_receber(self.sp, previsao())
+        refinada.assert_called_once_with(SP["lat"], SP["lon"], None)
+
+    def test_falha_e_sinalizada_e_some_quando_a_busca_da_certo(self):
+        erro = OSError("sem rede")
+        refinada = mock.Mock(side_effect=erro)
+        self.trocar("observacao.previsao_refinada", refinada)
+        self.c.buscar_todas()
+        self.assertEqual(self.sinais, [("falha", self.sp), ("falha", self.lisboa)])
+        self.assertEqual(self.c.falhas, {chave(self.sp): erro, chave(self.lisboa): erro})
+        refinada.side_effect = lambda *_: previsao()
+        self.c.buscar_todas()
+        self.assertEqual(self.c.falhas, {})
 
     def test_falha_de_uma_cidade_nao_impede_as_outras(self):
         d = previsao()
@@ -119,7 +169,75 @@ class TestPrevisao(Base):
         self.assertEqual([c.args[2] for c in refinada.call_args_list], [self.sp, None])
 
 
+class TestDisco(Base):
+    def setUp(self):
+        super().setUp()
+        self.c.buscar_oficiais = mock.Mock()
+
+    def test_reinicio_mostra_a_ultima_previsao_sem_notificar(self):
+        d = previsao(2.0)
+        self.c._ao_receber(self.sp, d)
+        self.notificar.reset_mock()
+        outro = self.novo()
+        self.assertEqual(outro.previsao_de(self.sp).dados, d)
+        self.assertIsNone(outro.previsao_de(self.lisboa))
+        self.notificar.assert_not_called()
+
+    def test_remover_apaga_tudo_da_cidade(self):
+        self.c._ao_receber(self.sp, previsao(2.0))
+        self.c._registrar_avisos(chave(self.sp), [AVISO])
+        self.c.remover(self.sp)
+        self.assertEqual(self.c.dados, {})
+        self.assertIsNone(self.cache.ler_previsao(chave(self.sp)))
+        self.assertEqual(self.cache.ler_alertas(), ({}, {}))
+        self.c._ao_receber(self.sp, previsao())  # resposta atrasada não ressuscita o arquivo
+        self.assertIsNone(self.cache.ler_previsao(chave(self.sp)))
+
+    def test_previsao_gravada_que_nao_serve_e_trocada_por_outra(self):
+        k, nova = chave(self.sp), previsao()
+        self.cache.gravar_previsao(k, {"current": {}}, time.time() - 1800)
+        self.trocar("observacao.previsao_refinada", mock.Mock(return_value=nova))
+        outro = self.novo()
+        outro.buscar_oficiais = mock.Mock()
+        self.assertIsNone(outro.previsao_de(self.sp))
+        self.assertIs(outro.dados[k], nova)
+        self.assertFalse(outro.descartar_do_disco(self.sp))  # a da rede não é descartada
+
+    def test_reinicio_nao_repete_o_alerta_de_chuva(self):
+        self.c._ao_receber(self.sp, previsao(2.0))
+        outro = self.novo()
+        outro.buscar_oficiais = mock.Mock()
+        outro._ao_receber(self.sp, previsao(2.0))
+        self.notificar.assert_called_once()
+
+    def test_episodio_de_horas_atras_nao_cala_uma_chuva_nova(self):
+        self.cache.gravar_alertas({chave(self.sp): time.time() - controlador.EPISODIO_S - 1}, {})
+        outro = self.novo()
+        outro.buscar_oficiais = mock.Mock()
+        outro._ao_receber(self.sp, previsao(2.0))
+        self.notificar.assert_called_once()
+
+    def test_reinicio_notifica_so_avisos_que_surgiram_com_o_app_fechado(self):
+        self.c._ao_receber_oficiais(self.sp, {"avisos": [AVISO]})  # base silenciosa
+        outro = self.novo()
+        outro._ao_receber_oficiais(self.sp, {"avisos": [AVISO, {**AVISO, "id": "8"}]})
+        self.assertEqual([c.args[0] for c in self.notificar.call_args_list],
+                         [f"aviso-{chave(self.sp)}-8"])
+
+    def test_avisos_antigos_saem_do_disco_e_os_ativos_ficam(self):
+        k, velho = chave(self.sp), time.time() - controlador.AVISO_ESQUECER_S - 1
+        self.cache.gravar_alertas({}, {k: {"1": velho, "7": velho}})
+        self.assertEqual(self.novo()._registrar_avisos(k, [AVISO]), [])
+        self.assertEqual(self.cache.ler_alertas()[1], {k: {"7": velho}})
+
+
 class TestOficiais(Base):
+    def test_falha_nas_previsoes_libera_nova_tentativa(self):
+        self.c._baixar_oficiais = mock.Mock(return_value={"inmet": False, "cptec": []})
+        self.c.buscar_oficiais(self.sp)
+        self.c.buscar_oficiais(self.sp)
+        self.assertEqual([c.args[1] for c in self.c._baixar_oficiais.call_args_list], [True, True])
+
     def test_avisos_base_silenciosa_depois_so_os_novos(self):
         self.c._ao_receber_oficiais(self.sp, {"avisos": False})  # falha não vira base
         self.c._ao_receber_oficiais(self.sp, {"avisos": []})

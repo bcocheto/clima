@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import isolamento  # noqa: F401
 from clima import modelo
 from clima.codigos import descrever
 from clima.config import Config
