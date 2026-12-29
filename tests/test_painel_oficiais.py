@@ -40,5 +40,15 @@ class TestRodape(unittest.TestCase):
             self.assertNotIn("Sol:", p.texto_rodape(inmet))
 
 
+class TestParadas(unittest.TestCase):
+    def test_linha_toda_vazia_tem_uma_parada_so(self):
+        self.assertTrue(p.parada_unica(["—"] * 4))
+        self.assertTrue(p.parada_unica(["…"] * 4))
+
+    def test_linha_com_algum_dado_mantem_todas(self):
+        self.assertFalse(p.parada_unica(["30° / 20°", "—", "—", "—"]))
+        self.assertFalse(p.parada_unica(["30° / 20°"] * 4))  # iguais, mas com o que dizer
+
+
 if __name__ == "__main__":
     unittest.main()

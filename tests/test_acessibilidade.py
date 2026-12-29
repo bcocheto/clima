@@ -28,6 +28,12 @@ class TestTextos(unittest.TestCase):
     def test_cidade_sem_regiao(self):
         self.assertEqual(a11y.frase_cidade("", "27°", "Nublado"), "Agora: 27°, Nublado")
 
+    def test_cidade_com_previsao_antiga(self):
+        self.assertEqual(
+            a11y.frase_cidade("RS, Brasil", "27°", "Nublado", "ontem às 14:05"),
+            "RS, Brasil. Ontem às 14:05: 27°, Nublado",
+        )
+
     def test_periodos_de_chuva(self):
         self.assertEqual(a11y.periodos_de_chuva(horas(0, 29)), [])
         self.assertEqual(
@@ -150,6 +156,80 @@ class TestTeclado(unittest.TestCase):
             self.assertTrue(self.teclar(radar.MiniRadar, falso, tecla))
         self.assertEqual(falso._ao_clicar.call_count, 3)
         self.assertFalse(self.teclar(radar.MiniRadar, falso, "Tab"))
+
+
+class JanelaFalsa:
+    """Só o que `anunciar` usa de uma janela; `mapear` faz o papel do GTK."""
+
+    def __init__(self, mapeada=False):
+        self.mapeada, self.ditos, self.ao_mapear = mapeada, [], None
+
+    def get_root(self):
+        return self
+
+    def get_mapped(self):
+        return self.mapeada
+
+    def connect(self, _sinal, funcao):
+        self.ao_mapear = funcao
+
+    def mapear(self):
+        self.mapeada = True
+        self.ao_mapear(self)
+
+    def announce(self, texto, _prioridade):
+        self.ditos.append(texto)
+
+
+class TestAnunciar(unittest.TestCase):
+    def setUp(self):
+        remendo = mock.patch.object(a11y.GLib, "timeout_add")
+        self.timeout = remendo.start()
+        self.addCleanup(remendo.stop)
+
+    def passar_o_tempo(self):
+        _ms, funcao, *args = self.timeout.call_args.args
+        self.assertFalse(funcao(*args))  # não se repete
+
+    def filho(self, janela):
+        return mock.Mock(get_root=lambda: janela)
+
+    def test_espera_a_janela_aparecer(self):
+        janela = JanelaFalsa()
+        a11y.anunciar(self.filho(janela), "Carregando")
+        self.timeout.assert_not_called()
+        janela.mapear()
+        self.assertEqual(janela.ditos, [])  # o leitor de tela ainda não a conhece
+        self.passar_o_tempo()
+        self.assertEqual(janela.ditos, ["Carregando"])
+        a11y.anunciar(self.filho(janela), "Pronto")  # daí em diante, na hora
+        self.assertEqual(janela.ditos, ["Carregando", "Pronto"])
+
+    def test_na_espera_o_novo_substitui_o_do_mesmo_widget(self):
+        janela = JanelaFalsa(mapeada=True)
+        previsao, radar_, busca = (self.filho(janela) for _ in range(3))
+        a11y.anunciar(previsao, "Carregando previsão")
+        a11y.anunciar(radar_, "Carregando radar")
+        a11y.anunciar(busca, "Buscando")
+        a11y.anunciar(previsao, "Previsão carregada")
+        a11y.anunciar(busca, None)  # cancela
+        self.passar_o_tempo()
+        self.assertCountEqual(janela.ditos, ["Previsão carregada", "Carregando radar"])
+
+    def test_sem_janela_ou_ja_fechada(self):
+        a11y.anunciar(self.filho(None), "Nada")
+        janela = JanelaFalsa(mapeada=True)
+        a11y.anunciar(janela, "Tarde demais")
+        janela.mapeada = False
+        self.passar_o_tempo()
+        self.assertEqual(janela.ditos, [])
+
+    def test_none_depois_de_pronta_nao_fala(self):
+        janela = JanelaFalsa(mapeada=True)
+        a11y.anunciar(janela, "Um")
+        self.passar_o_tempo()
+        a11y.anunciar(janela, None)
+        self.assertEqual(janela.ditos, ["Um"])
 
 
 if __name__ == "__main__":
