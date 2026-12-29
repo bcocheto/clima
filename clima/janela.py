@@ -15,9 +15,6 @@ from .prefs import Preferencias
 from .radar import DialogoRadar, MiniRadar
 from .store import chave
 
-# o primeiro que o tema tiver; o Adwaita não tem o segundo
-ICONE_CIDADES = ("sidebar-show-symbolic", "view-sidebar-start-symbolic")
-
 
 def _marcar(widget, classe, ligada):
     if ligada:
@@ -109,8 +106,7 @@ class Janela(Adw.ApplicationWindow):
         head = Adw.HeaderBar(show_title=False)
         head.add_css_class("flat")
         toggle = Gtk.ToggleButton(
-            child=Gtk.Image(gicon=Gio.ThemedIcon.new_from_names(ICONE_CIDADES)),
-            tooltip_text="Mostrar cidades", active=True,
+            icon_name="sidebar-show-symbolic", tooltip_text="Mostrar cidades", active=True
         )
         toggle.bind_property(
             "active",
