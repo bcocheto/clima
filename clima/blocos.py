@@ -3,8 +3,13 @@ basta uma linha em `DETALHES`); os cartões dos próximos dias, por `bloco_dia`.
 from gi.repository import Gtk
 
 from . import modelo
+from .acessibilidade import frase_bloco, frase_dia, nomear
 from .codigos import descrever
 from .config import cfg
+
+
+# o texto do cartão é lido de uma vez, pelo nome do FlowBoxChild: os rótulos internos ficam de fora
+_MUDO = Gtk.AccessibleRole.PRESENTATION
 
 
 def rotulo(texto="", classes=(), **kw):
@@ -49,12 +54,15 @@ class Bloco(Gtk.Box):
             orientation=Gtk.Orientation.VERTICAL, spacing=2,
             css_classes=["clima-card"], tooltip_text=dica,
         )
-        self.append(rotulo(titulo, ["clima-meta"]))
-        self._valor = rotulo(classes=["clima-valor"])
+        self._titulo, self._dica = titulo, dica
+        self.append(rotulo(titulo, ["clima-meta"], accessible_role=_MUDO))
+        self._valor = rotulo(classes=["clima-valor"], accessible_role=_MUDO)
         self.append(self._valor)
 
     def definir(self, texto):
         self._valor.set_label(texto)
+        # o foco do teclado para no FlowBoxChild em volta, então é ele que leva a frase
+        nomear(self.get_parent() or self, frase_bloco(self._titulo, texto), self._dica)
 
 
 class GradeDetalhes(Gtk.FlowBox):
@@ -78,6 +86,7 @@ class GradeDetalhes(Gtk.FlowBox):
 
 
 def bloco_dia(i, d):
+    """Cartão de um dia, já dentro do FlowBoxChild que recebe o foco."""
     nome, icone = descrever(d["codigo"])
     dica = (
         f'{modelo.nome_dia(i, d["data"]):s} — {nome}\n'
@@ -88,14 +97,21 @@ def bloco_dia(i, d):
         orientation=Gtk.Orientation.VERTICAL, spacing=4,
         css_classes=["clima-card", "clima-dia"], tooltip_text=dica,
     )
-    rot = rotulo(modelo.nome_dia(i, d["data"]), ["heading"])
+    rot = rotulo(modelo.nome_dia(i, d["data"]), ["heading"], accessible_role=_MUDO)
     rot.set_halign(Gtk.Align.CENTER)
     tile.append(rot)
-    tile.append(Gtk.Image(icon_name=icone, pixel_size=32, margin_top=2, margin_bottom=2))
+    tile.append(Gtk.Image(
+        icon_name=icone, pixel_size=32, margin_top=2, margin_bottom=2, accessible_role=_MUDO
+    ))
     for texto, classe in ((cfg.fmt_temp(d["max"]), "clima-valor"),
                           (cfg.fmt_temp(d["min"]), "clima-meta"),
                           (f'{d["chuva"]}%', "clima-chuva-pct")):
-        r = rotulo(texto, [classe])
+        r = rotulo(texto, [classe], accessible_role=_MUDO)
         r.set_halign(Gtk.Align.CENTER)
         tile.append(r)
-    return tile
+    filho = Gtk.FlowBoxChild(child=tile)
+    frase = frase_dia(
+        modelo.nome_dia(i, d["data"]), cfg.fmt_temp(d["max"]), cfg.fmt_temp(d["min"]), d["chuva"]
+    )
+    nomear(filho, frase, nome)
+    return filho

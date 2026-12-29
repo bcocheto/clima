@@ -1,6 +1,7 @@
 from gi.repository import Adw, Gio, GObject, Gtk
 
 from . import APP_ID, __version__, alertas, modelo
+from .acessibilidade import anunciar, frase_cidade, nomear
 from .blocos import GradeDetalhes, bloco_dia, rotulo
 from .busca import DialogoBusca
 from .codigos import ambiente, descrever
@@ -57,7 +58,9 @@ class Janela(Adw.ApplicationWindow):
         # barra lateral
         sb = Adw.ToolbarView()
         head = Adw.HeaderBar(title_widget=Adw.WindowTitle(title="Cidades", subtitle=""))
-        add = Gtk.Button(icon_name="list-add-symbolic", tooltip_text="Adicionar cidade")
+        self.btn_adicionar = add = Gtk.Button(
+            icon_name="list-add-symbolic", tooltip_text="Adicionar cidade"
+        )
         add.connect("clicked", self._abrir_busca)
         head.pack_start(add)
         menu = Gio.Menu()
@@ -70,6 +73,7 @@ class Janela(Adw.ApplicationWindow):
         sb.add_top_bar(head)
         self.lista = Gtk.ListBox(css_classes=["clima-cidades"])
         self.lista.connect("row-selected", self._ao_selecionar)
+        nomear(self.lista, "Cidades")
         sb.set_content(Gtk.ScrolledWindow(child=self.lista))
         self.split.set_sidebar(sb)
 
@@ -104,13 +108,12 @@ class Janela(Adw.ApplicationWindow):
             ),
             "vazio",
         )
-        self.stack.add_named(
-            Gtk.Spinner(
-                spinning=True, width_request=32, height_request=32,
-                halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER,
-            ),
-            "carregando",
+        spinner = Gtk.Spinner(
+            spinning=True, width_request=32, height_request=32,
+            halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER,
         )
+        nomear(spinner, "Carregando previsão")
+        self.stack.add_named(spinner, "carregando")
         self.stack.add_named(self._montar_dados(), "dados")
         tv.set_content(self.stack)
         self.split.set_content(tv)
@@ -155,7 +158,7 @@ class Janela(Adw.ApplicationWindow):
 
         # aviso de chuva
         self.aviso = Gtk.Box(spacing=10, css_classes=["clima-card", "clima-aviso"])
-        self.aviso_icone = Gtk.Image(pixel_size=20)
+        self.aviso_icone = Gtk.Image(pixel_size=20, accessible_role=Gtk.AccessibleRole.PRESENTATION)
         self.aviso_texto = rotulo(wrap=True, hexpand=True)
         self.aviso.append(self.aviso_icone)
         self.aviso.append(self.aviso_texto)
@@ -163,6 +166,7 @@ class Janela(Adw.ApplicationWindow):
 
         # detalhes em tiles
         self.detalhes = GradeDetalhes()
+        nomear(self.detalhes, "Detalhes do tempo agora")
         box.append(self.detalhes)
 
         # próximas horas
@@ -178,7 +182,7 @@ class Janela(Adw.ApplicationWindow):
 
         # radar (mini, sempre animado) — fica junto das horas, que respondem "vai chover?"
         box.append(rotulo("Radar de chuva", ["clima-secao"]))
-        self.mini_radar = MiniRadar(lambda c: DialogoRadar(c).present(self))
+        self.mini_radar = MiniRadar(lambda c, chovendo: DialogoRadar(c, chovendo).present(self))
         box.append(self.mini_radar)
 
         # próximos dias
@@ -188,6 +192,7 @@ class Janela(Adw.ApplicationWindow):
             min_children_per_line=2, max_children_per_line=7,
             column_spacing=8, row_spacing=8,
         )
+        nomear(self.dias_box, "Próximos 7 dias")
         box.append(self.dias_box)
 
         # comparação entre fontes — só para cidades no Brasil
@@ -206,7 +211,9 @@ class Janela(Adw.ApplicationWindow):
         self._linhas = {}
         for c in self.controlador.store.cidades:
             row = Adw.ActionRow(title=c["nome"], subtitle=c["regiao"], use_markup=False)
-            icone = Gtk.Image(pixel_size=24, visible=False)
+            icone = Gtk.Image(
+                pixel_size=24, visible=False, accessible_role=Gtk.AccessibleRole.PRESENTATION
+            )
             row.add_prefix(icone)
             temp = Gtk.Label(css_classes=["clima-valor", "numeric"])
             row.add_suffix(temp)
@@ -215,6 +222,7 @@ class Janela(Adw.ApplicationWindow):
                 css_classes=["flat", "circular"], tooltip_text="Remover cidade",
             )
             rm.connect("clicked", lambda _b, c=c: self._remover(c))
+            nomear(rm, f'Remover {c["nome"]}')
             row.add_suffix(rm)
             self.lista.append(row)
             self._linhas[chave(c)] = (icone, temp, row)
@@ -237,10 +245,17 @@ class Janela(Adw.ApplicationWindow):
         icone.set_visible(True)
         temp.set_label(cfg.fmt_temp(atual["temperature_2m"]))
         row.set_tooltip_text(f'{desc} agora em {cidade["nome"]}')
+        # a ActionRow liga a descrição ao subtítulo, o que venceria a propriedade
+        row.reset_relation(Gtk.AccessibleRelation.DESCRIBED_BY)
+        nomear(row, descricao=frase_cidade(
+            cidade["regiao"], cfg.fmt_temp(atual["temperature_2m"]), desc
+        ))
 
     def _abrir_radar(self, *_):
         if self.controlador.cidade:
-            DialogoRadar(self.controlador.cidade).present(self)
+            d = self.controlador.dados.get(chave(self.controlador.cidade), {})
+            chovendo = d.get("ajuste", {}).get("chovendo")
+            DialogoRadar(self.controlador.cidade, chovendo).present(self)
 
     def _abrir_busca(self, *_):
         DialogoBusca(self._adicionar).present(self)
@@ -252,6 +267,9 @@ class Janela(Adw.ApplicationWindow):
     def _remover(self, cidade):
         self.controlador.store.remover(cidade)
         self._popular_cidades(0)
+        # o botão que tinha o foco sumiu junto com a linha
+        (self.lista.get_selected_row() or self.btn_adicionar).grab_focus()
+        anunciar(self, f'{cidade["nome"]} removida')
 
     def _ao_selecionar(self, _lista, row):
         if row is None:
@@ -269,13 +287,18 @@ class Janela(Adw.ApplicationWindow):
         if k in self.controlador.dados and not forcar:
             self._mostrar(cidade, self.controlador.dados[k])
             return
-        if k not in self.controlador.dados:
+        esperando = k not in self.controlador.dados
+        if esperando:
             self.stack.set_visible_child_name("carregando")
+            anunciar(self, f'Carregando previsão de {cidade["nome"]}')
 
         def ok(d):
             self._atualizar_linha(cidade)
             if self.controlador.cidade is cidade:
                 self._mostrar(cidade, d)
+                if esperando or forcar:
+                    estado = "carregada" if esperando else "atualizada"
+                    anunciar(self, f'Previsão de {cidade["nome"]} {estado}')
 
         def erro(e):
             self.toasts.add_toast(Adw.Toast(title=f"Falha ao buscar previsão: {e}"))
@@ -303,6 +326,7 @@ class Janela(Adw.ApplicationWindow):
         self.img_atual.set_from_icon_name(icone)
         self.img_atual.set_tooltip_text(desc)
         self.lbl_temp.set_label(cfg.fmt_temp(atual["temperature_2m"]))
+        nomear(self.lbl_temp, f'Temperatura agora: {cfg.fmt_temp(atual["temperature_2m"])}')
         self.lbl_desc.set_label(desc)
         fontes_aj = d.get("ajuste", {}).get("fontes")
         self.lbl_desc.set_tooltip_text(
@@ -326,11 +350,15 @@ class Janela(Adw.ApplicationWindow):
             self.aviso.remove_css_class("chuva")
 
         self.grafico.set_horas(modelo.horas_seguintes(d))
-        self.mini_radar.definir_cidade(cidade)
+        self.mini_radar.definir_cidade(cidade, d.get("ajuste", {}).get("chovendo"))
 
+        foco = self.get_focus()  # recriar os cartões não pode tirar o foco de quem navega neles
+        focado = foco.get_index() if foco and foco.get_parent() is self.dias_box else None
         self.dias_box.remove_all()
         for i, dia_d in enumerate(dias):
             self.dias_box.append(bloco_dia(i, dia_d))
+        if focado is not None and (filho := self.dias_box.get_child_at_index(focado)):
+            filho.grab_focus()
 
         self.stack.set_visible_child_name("dados")
         self._mostrar_oficiais()
