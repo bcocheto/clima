@@ -355,6 +355,9 @@ class Janela(Adw.ApplicationWindow):
             Gtk.License.CUSTOM,
             'Dados meteorológicos de <a href="https://open-meteo.com/">Open-Meteo.com</a> '
             '(licença <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).\n\n'
+            "Qualidade do ar: dados CAMS ENSEMBLE e previsão global do CAMS (Copernicus "
+            'Atmosphere Monitoring Service), via <a href="https://open-meteo.com/">'
+            "Open-Meteo.com</a>; o índice é calculado pelo app.\n\n"
             "Para cidades no Brasil: avisos, previsões e estações do INMET, previsão do CPTEC/INPE "
             "(via BrasilAPI) e códigos de município do IBGE.\n\n"
             'Nome da cidade em "Usar minha localização": Nominatim, dados © colaboradores do '
