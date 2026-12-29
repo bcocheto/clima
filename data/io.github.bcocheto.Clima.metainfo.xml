@@ -79,6 +79,12 @@
   </supports>
 
   <releases>
+    <release version="0.3.0" date="2026-12-29">
+      <description>
+        <p>The last forecast is kept on disk and shown when offline, with its age. Optional rain and warning notifications with the window closed, and optional start with the session. New details: wind direction and gusts, UV index, sunrise and sunset, dew point, visibility and air quality. Screen reader names and keyboard access for the chart and the radar.</p>
+        <p xml:lang="pt">A última previsão fica guardada em disco e aparece sem conexão, com a idade do dado. Avisos de chuva e de alertas com a janela fechada e início com a sessão, ambos opcionais. Novos detalhes: direção e rajadas de vento, índice UV, nascer e pôr do sol, ponto de orvalho, visibilidade e qualidade do ar. Nomes para leitor de tela e uso do gráfico e do radar pelo teclado.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-28">
       <description>
         <p>Automatic location, a more accurate "now" (consensus of models, METAR, INMET weather stations and radar), rain radar with an animated mini radar, and fixes so the radar pauses when the window is minimized and respects reduced motion.</p>
