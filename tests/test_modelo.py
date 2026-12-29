@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import isolamento  # noqa: F401
 from clima import modelo
 from clima.codigos import descrever
 from clima.config import Config
@@ -56,6 +57,30 @@ class TestModelo(unittest.TestCase):
         self.assertEqual(descrever(0, dia=False)[1], "weather-clear-night-symbolic")
         self.assertEqual(descrever(95)[0], "Tempestade")
         self.assertEqual(descrever(999)[0], "Indefinido")
+
+
+class TestModeloBordas(unittest.TestCase):
+    def chuva(self, passos, **extra):
+        """`passos`: [(HH:MM, mm)] com o agora às 12:15."""
+        return {"current": {"time": "2026-11-10T12:15"},
+                "minutely_15": {"time": [f"2026-11-10T{h}" for h, _ in passos],
+                                "precipitation": [mm for _, mm in passos]}, **extra}
+
+    def test_n_limita_as_horas(self):
+        self.assertEqual([h[0] for h in modelo.horas_seguintes(DADOS, n=2)], ["12:00", "13:00"])
+
+    def test_chovendo_agora(self):
+        d = self.chuva([("12:30", 0.5)])
+        self.assertEqual(modelo.chuva_em_minutos(d), 0)
+
+    def test_consenso_desmente_a_chuva_de_agora(self):
+        d = self.chuva([("12:30", 0.5), ("13:00", 0.5)], ajuste={"chovendo": False})
+        self.assertEqual(modelo.chuva_em_minutos(d), 30)
+
+    def test_janela_limiar_e_valor_ausente(self):
+        d = self.chuva([("12:30", None), ("12:45", 0.05), ("13:30", 0.1)])
+        self.assertEqual(modelo.chuva_em_minutos(d), 60)
+        self.assertIsNone(modelo.chuva_em_minutos(d, janela_min=60))
 
 
 class TestStore(unittest.TestCase):

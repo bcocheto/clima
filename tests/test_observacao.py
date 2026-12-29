@@ -1,7 +1,9 @@
+import threading
 import time
 import unittest
 from unittest import mock
 
+import isolamento  # noqa: F401
 from clima import observacao as o
 
 ATUAL = {
@@ -43,6 +45,33 @@ class TestConsenso(unittest.TestCase):
         self.assertEqual((r["temperature_2m"], r["relative_humidity_2m"]), (28, 55))
         self.assertFalse(r["chovendo"])
         self.assertEqual(r["weather_code"], 1)
+
+
+class TestOrvalho(unittest.TestCase):
+    ATUAL = {**ATUAL, "temperature_2m": 33.0, "relative_humidity_2m": 48, "dew_point_2m": 20.6}
+    MODELOS = {"a": mod(33, 0.0, 10, 48)}
+
+    def metar(self, umidade):
+        return {"estacao": "SBPA", "km": 12, "temp": 33, "umidade": umidade,
+                "chuva": False, "nuvens": 15}
+
+    def test_orvalho_acompanha_a_umidade_corrigida(self):
+        r = o.consenso(self.ATUAL, self.MODELOS, self.metar(30))
+        self.assertEqual(r["dew_point_2m"], 13.1)
+        self.assertEqual(o.consenso(self.ATUAL, self.MODELOS, self.metar(0))["dew_point_2m"], -30.2)
+
+    def test_sem_correcao_o_orvalho_do_modelo_fica(self):
+        self.assertNotIn("dew_point_2m", o.consenso(self.ATUAL, self.MODELOS))
+        sem_campo = {k: v for k, v in self.ATUAL.items() if k != "dew_point_2m"}
+        self.assertNotIn("dew_point_2m", o.consenso(sem_campo, self.MODELOS, self.metar(30)))
+
+    def test_refinar_leva_o_orvalho_para_a_tela(self):
+        with mock.patch.object(o, "modelos_atuais", return_value=self.MODELOS), \
+                mock.patch.object(o, "metar_proximo", return_value=self.metar(30)), \
+                mock.patch("clima.radar.eco_no_ponto", return_value=None):
+            d = o.refinar({"current": dict(self.ATUAL)}, -27.36, -53.18)
+        self.assertEqual(d["current"]["dew_point_2m"], 13.1)
+        self.assertEqual(d["current_modelo"]["dew_point_2m"], 20.6)
 
 
 def est(**campos):
@@ -164,6 +193,46 @@ class TestMetar(unittest.TestCase):
         lista = [{"icaoId": "A", "lat": -27.4, "lon": -53.2, "obsTime": 1, "temp": 20,
                   "rawOb": "METAR A 1Z 27007KT 9999 VCSH FEW040 20/10 Q1016"}]
         self.assertFalse(o.escolher_metar(lista, -27.36, -53.18, 2)["chuva"])
+
+
+class TestArEmParalelo(unittest.TestCase):
+    HORAS = {"time": ["2026-12-29T12:00"]}
+
+    def setUp(self):
+        o.api._ar.clear()
+        self.addCleanup(o.api._ar.clear)
+        self.liberar, self.respondeu = threading.Event(), threading.Event()
+        self.addCleanup(self.liberar.set)
+        self.previsao_pedida, self.ar_pedido = threading.Event(), threading.Event()
+
+    def buscar(self, ar, espera):
+        def get(url, params=None, timeout=20):
+            if url == o.api.AR_URL:
+                self.ar_pedido.set()
+                return ar()
+            self.previsao_pedida.set()
+            return {"current": {}}
+
+        with mock.patch.object(o.api, "_get", side_effect=get) as pedidos, \
+                mock.patch.object(o, "refinar", side_effect=lambda d, *_: d), \
+                mock.patch.object(o, "ESPERA_AR_S", espera):
+            d = o.previsao_refinada(1.0, 2.0)
+            self.assertTrue(self.ar_pedido.wait(5))
+        self.assertEqual(pedidos.call_count, 2)
+        return d
+
+    def test_ar_travado_nao_segura_a_previsao(self):
+        def travado():
+            self.liberar.wait(5)
+            self.respondeu.set()
+            return {"hourly": self.HORAS}
+
+        self.assertIsNone(self.buscar(travado, espera=0)["ar"])
+        self.assertFalse(self.respondeu.is_set())
+        self.assertTrue(self.previsao_pedida.is_set())
+
+    def test_ar_entra_na_previsao(self):
+        self.assertEqual(self.buscar(lambda: {"hourly": self.HORAS}, espera=5)["ar"], self.HORAS)
 
 
 class TestModelos(unittest.TestCase):

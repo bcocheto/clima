@@ -11,9 +11,22 @@ PADRAO = {
     "antecedencia_min": 120,  # quão cedo avisar da chuva (30 | 60 | 120)
     "intervalo_min": 10,  # de quanto em quanto tempo atualizar (5 | 10 | 30)
     "fontes_br": True,  # avisos e previsões oficiais (INMET, CPTEC) para cidades no Brasil
+    "segundo_plano": False,  # continuar atualizando e avisando com a janela fechada
+    "iniciar_sessao": False,  # abrir sem janela ao entrar na sessão (só vale com o segundo plano)
 }
 
 _UNIDADE_VENTO = {"kmh": ("km/h", 1.0), "mph": ("mph", 0.621371), "ms": ("m/s", 1 / 3.6)}
+
+
+def _valido(chave, valor):
+    """Tipo certo e valor que o app sabe usar (o arquivo pode ter sido editado à mão)."""
+    if type(valor) is not type(PADRAO[chave]):
+        return False
+    if chave == "temperatura":
+        return valor in ("C", "F")
+    if chave == "vento":
+        return valor in _UNIDADE_VENTO
+    return type(valor) is bool or valor > 0  # minutos: zero faria o app atualizar sem parar
 
 
 class Config:
@@ -23,7 +36,7 @@ class Config:
         try:
             salvo = json.loads(self.caminho.read_text(encoding="utf-8"))
             for k, v in salvo.items():
-                if k in PADRAO and type(v) is type(PADRAO[k]):
+                if k in PADRAO and _valido(k, v):
                     self.valores[k] = v
         except (OSError, ValueError, AttributeError):
             pass

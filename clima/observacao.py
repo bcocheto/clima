@@ -27,6 +27,7 @@ RAIO_ESTACAO_KM = 50
 LIMIAR_CHUVA_ESTACAO_MM = 1.0  # a estação soma 1 h; o `current` dos modelos, só 15 min
 IDADE_MAX_CHUVA_ESTACAO_S = 75 * 60  # mais velha que isso não diz se chove agora
 DESVIO_MAX_ESTACAO = 10  # °C; o INMET publica o dado bruto, sem validar o sensor
+ESPERA_AR_S = 1.5  # o ar é um extra: depois do consenso, espera-se só isto por ele
 CODIGOS_CHUVA = {51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99}
 _COBERTURA = {"CLR": 0, "SKC": 0, "FEW": 15, "SCT": 40, "BKN": 75, "OVC": 100}
 _RE_CHUVA = re.compile(r"^[+-]?(TS|SH|FZ)?(RA|DZ)|^[+-]?TS")  # VC* (vizinhança) não casa
@@ -48,6 +49,12 @@ def umidade_relativa(temp, orvalho):
         return math.exp(17.625 * t / (243.04 + t))
 
     return max(0.0, min(100.0, 100 * pv(orvalho) / pv(temp)))
+
+
+def ponto_de_orvalho(temp, umidade):
+    """Inversa de `umidade_relativa`. Abaixo de 1% a fórmula não se sustenta (log de zero)."""
+    g = math.log(max(1.0, umidade) / 100) + 17.625 * temp / (243.04 + temp)
+    return 243.04 * g / (17.625 - g)
 
 
 def codigo_do_ceu(nebulosidade):
@@ -173,9 +180,15 @@ def consenso(atual, modelos, metar=None, radar=None, estacao=None, agora=None):
 
     # sensação: mantém o efeito do vento e da umidade do modelo, deslocado pela correção
     sensacao = atual["apparent_temperature"] + (temp - atual["temperature_2m"])
+    temp, umidade = round(temp, 1), round(umidade)
+    orvalho = {}
+    corrigido = (temp, umidade) != (atual["temperature_2m"], atual["relative_humidity_2m"])
+    if corrigido and atual.get("dew_point_2m") is not None:  # senão contradiria a umidade
+        orvalho["dew_point_2m"] = round(ponto_de_orvalho(temp, umidade), 1)
     return {
-        "temperature_2m": round(temp, 1),
-        "relative_humidity_2m": round(umidade),
+        **orvalho,
+        "temperature_2m": temp,
+        "relative_humidity_2m": umidade,
         "apparent_temperature": round(sensacao, 1),
         "weather_code": codigo,
         "chovendo": chovendo,
@@ -244,11 +257,18 @@ def refinar(dados, lat, lon, cidade=None):
     dados["current_modelo"] = dict(atual)
     atual.update(
         {k: ajuste[k] for k in
-         ("temperature_2m", "relative_humidity_2m", "apparent_temperature", "weather_code")}
+         ("temperature_2m", "relative_humidity_2m", "apparent_temperature", "weather_code",
+          "dew_point_2m") if k in ajuste}
     )
     dados["ajuste"] = {k: ajuste[k] for k in ("chovendo", "votos_chuva", "fontes")}
     return dados
 
 
 def previsao_refinada(lat, lon, cidade=None):
-    return refinar(api.previsao(lat, lon), lat, lon, cidade)
+    """Previsão com o consenso aplicado e a qualidade do ar em `ar` (None se não veio a tempo)."""
+    pool = ThreadPoolExecutor(max_workers=1)
+    ar = pool.submit(api.qualidade_do_ar, lat, lon)
+    pool.shutdown(wait=False)
+    dados = refinar(api.previsao(lat, lon), lat, lon, cidade)
+    dados["ar"] = _tentar(ar.result, ESPERA_AR_S)
+    return dados
