@@ -122,8 +122,6 @@ class TestDesenho(Base):
         snapshot.append_fill.assert_called_once()
         self.assertIn("02:00", [c.args[1] for c in g._texto.call_args_list])
 
-
-class TestHoraSemTemperatura(TestDesenho):
     def test_geometria_ignora_a_hora_sem_medicao(self):
         g = falso([10, None, 30])
         self.assertEqual((g._y(30), g._y(10)), (TOPO, ALTURA - BASE))

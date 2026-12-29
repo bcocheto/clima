@@ -272,12 +272,23 @@ class TestEpisodioDeChuva(Base):
         self.atualizar(60, 105)  # outra chuva, chegando em 30 min
         self.assertEqual(self.notificar.call_count, 2)
 
+    def test_outra_chuva_avisa_mesmo_antes_do_fim_previsto_da_anterior(self):
+        self.atualizar(0, 30, 45, 60, 75)  # avisada, com fim previsto às 13:15
+        self.reabrir()
+        self.atualizar(60, 135)  # 13:00: a próxima só começa às 14:00
+        self.assertEqual(self.notificar.call_count, 2)
+
+    def test_previsao_que_oscila_nao_repete_o_aviso(self):
+        self.atualizar(0, 30, 45, 60, 75)
+        self.atualizar(15, 30)  # encurtou
+        self.atualizar(30, 90)  # voltou a se estender até perto do fim já avisado
+        self.notificar.assert_called_once()
+
     def test_mesma_chuva_nao_avisa_de_novo(self):
         casos = {
             "segue chovendo": ((30, 45, 60, 75), (60, 75, 90)),
             "pancada logo em seguida": ((30, 45), (45, 75)),
             "pancadas em sequência na mesma previsão": ((30, 45, 75, 90), (60, 90, 105)),
-            "previsão adiada antes de a chuva passar": ((30, 45), (15, 120)),
         }
         for nome, (primeira, (minuto, *depois)) in casos.items():
             with self.subTest(nome):

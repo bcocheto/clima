@@ -252,7 +252,8 @@ class Controlador(GObject.Object):
         minutos, avisado = alertas.decidir_chuva(d, ja_avisado, True, antecedencia)
         if avisado:
             fim = modelo.fim_da_chuva(d, inicio, FOLGA_CHUVA_S / 60)
-            self._avisados[k] = agora + fim * 60
+            anterior = self._avisados[k] if ja_avisado else 0  # previsão que encurta e volta
+            self._avisados[k] = max(anterior, agora + fim * 60)
             self._gravar_alertas()
         elif self._avisados.pop(k, None) is not None:
             self._gravar_alertas()
@@ -268,8 +269,7 @@ class Controlador(GObject.Object):
         fim = self._avisados.get(k)
         if fim is None or fim - agora > EPISODIO_S:  # nada avisado, ou relógio alterado
             return False
-        # antes do fim previsto, uma previsão que só adiou a chuva não a torna outra
-        return agora < fim or inicio <= fim + FOLGA_CHUVA_S
+        return inicio <= fim + FOLGA_CHUVA_S
 
     def _gravar_alertas(self):
         self._cache.gravar_alertas(self._avisados, self._avisos_vistos)

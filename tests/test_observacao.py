@@ -203,19 +203,21 @@ class TestArEmParalelo(unittest.TestCase):
         self.addCleanup(o.api._ar.clear)
         self.liberar, self.respondeu = threading.Event(), threading.Event()
         self.addCleanup(self.liberar.set)
-        self.previsao_pedida = threading.Event()
+        self.previsao_pedida, self.ar_pedido = threading.Event(), threading.Event()
 
-    def buscar(self, ar, previsao=None):
+    def buscar(self, ar, espera):
         def get(url, params=None, timeout=20):
             if url == o.api.AR_URL:
+                self.ar_pedido.set()
                 return ar()
             self.previsao_pedida.set()
             return {"current": {}}
 
         with mock.patch.object(o.api, "_get", side_effect=get) as pedidos, \
                 mock.patch.object(o, "refinar", side_effect=lambda d, *_: d), \
-                mock.patch.object(o, "ESPERA_AR_S", 0.05):
+                mock.patch.object(o, "ESPERA_AR_S", espera):
             d = o.previsao_refinada(1.0, 2.0)
+            self.assertTrue(self.ar_pedido.wait(5))
         self.assertEqual(pedidos.call_count, 2)
         return d
 
@@ -225,12 +227,12 @@ class TestArEmParalelo(unittest.TestCase):
             self.respondeu.set()
             return {"hourly": self.HORAS}
 
-        self.assertIsNone(self.buscar(travado)["ar"])
+        self.assertIsNone(self.buscar(travado, espera=0)["ar"])
         self.assertFalse(self.respondeu.is_set())
         self.assertTrue(self.previsao_pedida.is_set())
 
     def test_ar_entra_na_previsao(self):
-        self.assertEqual(self.buscar(lambda: {"hourly": self.HORAS})["ar"], self.HORAS)
+        self.assertEqual(self.buscar(lambda: {"hourly": self.HORAS}, espera=5)["ar"], self.HORAS)
 
 
 class TestModelos(unittest.TestCase):
