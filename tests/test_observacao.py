@@ -47,6 +47,33 @@ class TestConsenso(unittest.TestCase):
         self.assertEqual(r["weather_code"], 1)
 
 
+class TestOrvalho(unittest.TestCase):
+    ATUAL = {**ATUAL, "temperature_2m": 33.0, "relative_humidity_2m": 48, "dew_point_2m": 20.6}
+    MODELOS = {"a": mod(33, 0.0, 10, 48)}
+
+    def metar(self, umidade):
+        return {"estacao": "SBPA", "km": 12, "temp": 33, "umidade": umidade,
+                "chuva": False, "nuvens": 15}
+
+    def test_orvalho_acompanha_a_umidade_corrigida(self):
+        r = o.consenso(self.ATUAL, self.MODELOS, self.metar(30))
+        self.assertEqual(r["dew_point_2m"], 13.1)
+        self.assertEqual(o.consenso(self.ATUAL, self.MODELOS, self.metar(0))["dew_point_2m"], -30.2)
+
+    def test_sem_correcao_o_orvalho_do_modelo_fica(self):
+        self.assertNotIn("dew_point_2m", o.consenso(self.ATUAL, self.MODELOS))
+        sem_campo = {k: v for k, v in self.ATUAL.items() if k != "dew_point_2m"}
+        self.assertNotIn("dew_point_2m", o.consenso(sem_campo, self.MODELOS, self.metar(30)))
+
+    def test_refinar_leva_o_orvalho_para_a_tela(self):
+        with mock.patch.object(o, "modelos_atuais", return_value=self.MODELOS), \
+                mock.patch.object(o, "metar_proximo", return_value=self.metar(30)), \
+                mock.patch("clima.radar.eco_no_ponto", return_value=None):
+            d = o.refinar({"current": dict(self.ATUAL)}, -27.36, -53.18)
+        self.assertEqual(d["current"]["dew_point_2m"], 13.1)
+        self.assertEqual(d["current_modelo"]["dew_point_2m"], 20.6)
+
+
 def est(**campos):
     return {"nome": "Frederico Westphalen", "km": 25, "temp": 23.6, "umidade": 89.0,
             "chuva_mm": 0.0, "instante": time.time(), **campos}
