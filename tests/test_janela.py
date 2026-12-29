@@ -23,6 +23,7 @@ class TestMudarConfig(unittest.TestCase):
         falsa.controlador.cidade = None
         janela.Janela._ao_mudar_config(falsa)
         falsa.controlador.ao_mudar_config.assert_called_once_with()
+        falsa.get_application().acertar_segundo_plano.assert_called_once_with()
 
 
 if __name__ == "__main__":

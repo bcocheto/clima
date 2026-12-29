@@ -30,6 +30,7 @@ py.install_sources(
     'clima/painel_oficiais.py',
     'clima/prefs.py',
     'clima/radar.py',
+    'clima/segundo_plano.py',
     'clima/store.py',
     'clima/tarefas.py',
     'clima/estilo.css',

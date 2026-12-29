@@ -24,7 +24,8 @@ class Preferencias(Adw.PreferencesDialog):
 
         alertas = Adw.PreferencesGroup(
             title="Alertas de chuva",
-            description="O app confere a previsão enquanto estiver aberto.",
+            description="O app confere a previsão enquanto estiver aberto. Para receber avisos com a "
+            "janela fechada, ligue o segundo plano, abaixo.",
         )
         ligado = Adw.SwitchRow(
             title="Avisar quando for chover",
@@ -54,7 +55,29 @@ class Preferencias(Adw.PreferencesDialog):
         br.connect("notify::active", lambda r, _p: self._set("fontes_br", r.get_active()))
         oficiais.add(br)
         pagina.add(oficiais)
+
+        plano = Adw.PreferencesGroup(title="Segundo plano")
+        self._segundo = Adw.SwitchRow(
+            title="Continuar com a janela fechada",
+            subtitle="Segue atualizando e avisando. Para encerrar, abra o app e use Sair (Ctrl+Q)",
+        )
+        self._iniciar = Adw.SwitchRow(
+            title="Iniciar com a sessão", subtitle="Sem abrir a janela",
+        )
+        self._segundo.bind_property(
+            "active", self._iniciar, "sensitive", GObject.BindingFlags.SYNC_CREATE
+        )
+        self.sincronizar_segundo_plano()
+        for linha, chave in ((self._segundo, "segundo_plano"), (self._iniciar, "iniciar_sessao")):
+            linha.connect("notify::active", lambda r, _p, k=chave: self._set(k, r.get_active()))
+            plano.add(linha)
+        pagina.add(plano)
         self.add(pagina)
+
+    def sincronizar_segundo_plano(self):
+        """Põe os interruptores como está na configuração (o sistema pode recusar o pedido)."""
+        self._segundo.set_active(cfg.get("segundo_plano"))
+        self._iniciar.set_active(cfg.get("iniciar_sessao"))
 
     def _combo(self, titulo, chave, opcoes):
         linha = Adw.ComboRow(title=titulo, model=Gtk.StringList.new([t for _, t in opcoes]))
@@ -66,5 +89,7 @@ class Preferencias(Adw.PreferencesDialog):
         return linha
 
     def _set(self, chave, valor):
+        if cfg.get(chave) == valor:
+            return
         cfg.set(chave, valor)
         self._ao_mudar()

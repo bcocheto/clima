@@ -76,6 +76,7 @@ class Janela(Adw.ApplicationWindow):
         menu = Gio.Menu()
         menu.append("Preferências", "win.preferencias")
         menu.append("Sobre o Clima", "win.sobre")
+        menu.append("Sair", "app.sair")
         head.pack_end(
             Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu,
                            tooltip_text="Menu")
@@ -451,11 +452,21 @@ class Janela(Adw.ApplicationWindow):
         self._prefs.connect("closed", lambda *_: setattr(self, "_prefs", None))
         self._prefs.present(self)
 
+    def segundo_plano_recusado(self, texto):
+        """O app desfez a preferência porque o sistema não a permitiu."""
+        aviso = Adw.Toast(title=texto)
+        if self._prefs:
+            self._prefs.sincronizar_segundo_plano()
+            self._prefs.add_toast(aviso)
+        else:
+            self.toasts.add_toast(aviso)
+
     def _ao_mudar_config(self):
         for c in self.controlador.store.cidades:
             self._atualizar_linha(c)
         self._redesenhar()
         self.controlador.ao_mudar_config()
+        self.get_application().acertar_segundo_plano()
 
     # ---------- sinais do controlador ----------
     def _ao_receber(self, _controlador, cidade, _dados):

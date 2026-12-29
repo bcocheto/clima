@@ -49,7 +49,8 @@ class TestConfig(unittest.TestCase):
 
     def test_valores_validos_sao_mantidos(self):
         salvo = {"temperatura": "F", "vento": "mph", "alertas": False,
-                 "antecedencia_min": 30, "intervalo_min": 30, "fontes_br": False}
+                 "antecedencia_min": 30, "intervalo_min": 30, "fontes_br": False,
+                 "segundo_plano": True, "iniciar_sessao": True}
         self.assertEqual(self.carregar(json.dumps(salvo)).valores, salvo)
 
     def test_set_nao_altera_o_padrao(self):
