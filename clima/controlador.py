@@ -92,7 +92,8 @@ class Controlador(GObject.Object):
         self._retentativa = None
         self._rodada += 1
         # sem passar por `buscar`: a falha continua na tela até uma busca dar certo
-        self._buscar([c for c in self.store.cidades if chave(c) in self.falhas], forcar=False)
+        # `forcar`: a que falhou logo depois de ter sido atualizada ficaria sem outra tentativa
+        self._buscar([c for c in self.store.cidades if chave(c) in self.falhas], forcar=True)
         return False
 
     def _cancelar_retentativa(self):
